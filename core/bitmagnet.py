@@ -81,7 +81,7 @@ query Search($input: TorrentContentSearchQueryInput!) {
         leechers
         publishedAt
         languages { name }
-        episodes { label }
+        episodes { label seasons { season episodes } }
         content { title releaseYear }
         torrent { name size filesCount magnetUri }
       }
@@ -143,6 +143,7 @@ def build_search_input(
     order: str = "seeders",
     page: int = 1,
     adult: bool = False,
+    limit: int = PAGE_SIZE,
 ) -> dict[str, Any]:
     """Build the GraphQL search input.
 
@@ -163,7 +164,8 @@ def build_search_input(
     if video_source:
         facets["videoSource"] = {"filter": [video_source]}
     if year:
-        facets["releaseYear"] = {"filter": [int(year)]}
+        # A string: bitmagnet answers a number with "wrong type".
+        facets["releaseYear"] = {"filter": [year]}
 
     # Relevance ordering needs a query string to rank against.
     if order == "relevance" and not query:
@@ -172,8 +174,8 @@ def build_search_input(
 
     search_input: dict[str, Any] = {
         "queryString": query or None,
-        "limit": PAGE_SIZE,
-        "offset": (page - 1) * PAGE_SIZE,
+        "limit": limit,
+        "offset": (page - 1) * limit,
         "totalCount": True,
         "hasNextPage": True,
         "orderBy": [{"field": order_field, "descending": order_field != "name"}],

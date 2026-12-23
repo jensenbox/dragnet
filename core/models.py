@@ -55,3 +55,94 @@ class DownloadRequest(models.Model):
 
     def __str__(self):
         return f"{self.title} ({self.get_status_display()})"
+
+
+class AskRequest(models.Model):
+    """A typed request, such as "all seasons of Friends", worked through in the background."""
+
+    class Status(models.TextChoices):
+        QUEUED = "queued", "Waiting"
+        RUNNING = "running", "Working"
+        DONE = "done", "Finished"
+        FAILED = "failed", "Failed"
+
+    UNFINISHED = (Status.QUEUED, Status.RUNNING)
+
+    user = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="ask_requests"
+    )
+    prompt = models.CharField(max_length=300)
+    # A bitmagnet resolution such as V1080p; blank when no quality was asked for.
+    resolution = models.CharField(max_length=16, blank=True, default="")
+    status = models.CharField(max_length=16, choices=Status.choices, default=Status.QUEUED)
+    error = models.TextField(blank=True, default="")
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["-created_at"]
+
+    @property
+    def is_unfinished(self) -> bool:
+        return self.status in self.UNFINISHED
+
+    def __str__(self):
+        return self.prompt
+
+
+class AskItem(models.Model):
+    """One film, show, book or album the language model read out of a request."""
+
+    class Status(models.TextChoices):
+        PENDING = "pending", "Looking"
+        DONE = "done", "Done"
+        NOT_FOUND = "not_found", "Not found"
+        FAILED = "failed", "Failed"
+
+    request = models.ForeignKey(AskRequest, on_delete=models.CASCADE, related_name="items")
+    kind = models.CharField(max_length=16)
+    title = models.CharField(max_length=200)
+    creator = models.CharField(max_length=100, blank=True, default="")
+    year = models.PositiveSmallIntegerField(null=True, blank=True)
+    # "all", "last" or "2,3,4"; blank unless a TV show.
+    seasons = models.CharField(max_length=255, blank=True, default="")
+    status = models.CharField(max_length=16, choices=Status.choices, default=Status.PENDING)
+    note = models.TextField(blank=True, default="")
+
+    class Meta:
+        ordering = ["pk"]
+
+    @property
+    def seasons_label(self) -> str:
+        return {"": "", "all": "all seasons", "last": "latest season"}.get(
+            self.seasons, "season " + self.seasons.replace(",", ", ")
+        )
+
+    def __str__(self):
+        return self.title
+
+
+class AskPick(models.Model):
+    """One torrent chosen for an item, and what happened to it."""
+
+    class Status(models.TextChoices):
+        SENT = "sent", "Sent"
+        DUPLICATE = "duplicate", "Already sent"
+        SKIPPED = "skipped", "Skipped"
+        FAILED = "failed", "Failed"
+
+    item = models.ForeignKey(AskItem, on_delete=models.CASCADE, related_name="picks")
+    label = models.CharField(max_length=100, blank=True, default="")
+    info_hash = models.CharField(max_length=40)
+    name = models.CharField(max_length=1024)
+    size = models.BigIntegerField(default=0)
+    status = models.CharField(max_length=16, choices=Status.choices)
+    note = models.TextField(blank=True, default="")
+
+    class Meta:
+        ordering = ["pk"]
+        constraints = [
+            models.UniqueConstraint(fields=["item", "info_hash"], name="one_pick_per_torrent")
+        ]
+
+    def __str__(self):
+        return self.name

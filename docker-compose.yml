@@ -20,6 +20,12 @@ services:
       CF_ACCESS_TEAM_DOMAIN: ${CF_ACCESS_TEAM_DOMAIN:-}
       CF_ACCESS_AUD: ${CF_ACCESS_AUD:-}
       DRAGNET_API_TOKEN: ${DRAGNET_API_TOKEN:-}
+      # Ask page (typed requests, read by a local language model).
+      ASK_LLM_URL: ${ASK_LLM_URL:-}
+      ASK_LLM_MODEL: ${ASK_LLM_MODEL:-qwen3:8b}
+      ASK_LLM_CLIENT_ID: ${ASK_LLM_CLIENT_ID:-}
+      ASK_LLM_CLIENT_SECRET: ${ASK_LLM_CLIENT_SECRET:-}
+      ASK_REQUESTS_PER_DAY: ${ASK_REQUESTS_PER_DAY:-20}
       # Telnyx email for the "your download is ready" notification. Every var
       # the app reads has to be listed here as well as in settings.py — compose
       # enumerates them rather than passing .env through, so a new setting that

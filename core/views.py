@@ -3,15 +3,17 @@ from datetime import timedelta
 from django.conf import settings
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required, permission_required
+from django.http import Http404
 from django.shortcuts import get_object_or_404, redirect, render
 from django.utils import timezone
 from django.utils.http import url_has_allowed_host_and_scheme
 from django.views.decorators.http import require_POST
 
-from . import bitmagnet, putio, services
-from .models import DownloadRequest
+from . import ask, bitmagnet, putio, services
+from .models import AskRequest, DownloadRequest
 
 ADULT_PERMISSION = "core.view_adult_content"
+ASK_PROMPT_LENGTH = AskRequest._meta.get_field("prompt").max_length
 
 
 @login_required
@@ -150,6 +152,47 @@ def download(request):
 @permission_required(ADULT_PERMISSION, raise_exception=True)
 def adult_download(request):
     return _send(request, adult=True)
+
+
+@login_required
+def ask_page(request):
+    """Type what you want in plain words; ask.py finds it and sends it to put.io."""
+    if not settings.ASK_LLM_URL:
+        raise Http404("The Ask page is not configured.")
+    mine = AskRequest.objects.filter(user=request.user)
+    prompt = ""
+    if request.method == "POST":
+        prompt = request.POST.get("prompt", "").strip()
+        today = mine.filter(created_at__gte=timezone.now() - timedelta(days=1)).count()
+        if not prompt:
+            messages.error(request, "Type what you would like to download.")
+        elif len(prompt) > ASK_PROMPT_LENGTH:
+            messages.error(request, f"Keep it under {ASK_PROMPT_LENGTH} characters.")
+        elif today >= settings.ASK_REQUESTS_PER_DAY:
+            messages.error(
+                request, f"That is {today} requests in 24 hours, the most one person can make."
+            )
+        else:
+            ask_request = AskRequest.objects.create(user=request.user, prompt=prompt)
+            ask.start()
+            return redirect("ask_detail", ask_request.pk)
+    return render(
+        request,
+        "core/ask.html",
+        {"prompt": prompt, "prompt_length": ASK_PROMPT_LENGTH, "ask_requests": mine[:20]},
+    )
+
+
+@login_required
+def ask_detail(request, pk):
+    """One request and its progress. The page fetches itself again until it is done."""
+    ask_request = get_object_or_404(
+        AskRequest.objects.prefetch_related("items__picks"), pk=pk, user=request.user
+    )
+    if ask_request.is_unfinished:
+        # Picks the work back up if a restart interrupted it.
+        ask.start()
+    return render(request, "core/ask_detail.html", {"ask_request": ask_request})
 
 
 @login_required
