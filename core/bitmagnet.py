@@ -8,6 +8,12 @@ from django.conf import settings
 
 PAGE_SIZE = 25
 
+# Seconds to (connect, wait for a response). The index sits on a spinning disk,
+# so a broad search nobody has run lately can take over a minute. Keep the read
+# timeout below gunicorn's --timeout (entrypoint.sh) and Cloudflare's 125 s, or
+# the user gets a gateway error instead of our message.
+REQUEST_TIMEOUT = (5, 110)
+
 # Sort options exposed in the UI, mapped to bitmagnet orderBy fields.
 # name sorts ascending; everything else descending.
 ORDER_FIELDS = {
@@ -183,8 +189,13 @@ def execute(query: str, variables: dict[str, Any]) -> dict[str, Any]:
         response = requests.post(
             f"{settings.BITMAGNET_URL}/graphql",
             json={"query": query, "variables": variables},
-            timeout=30,
+            timeout=REQUEST_TIMEOUT,
         )
+    except requests.ReadTimeout as exc:
+        raise BitmagnetError(
+            "The search took too long. Try it again (a repeat is usually faster), "
+            "or narrow it with a type, resolution or year."
+        ) from exc
     except requests.RequestException as exc:
         raise BitmagnetError(f"bitmagnet is unreachable: {exc}") from exc
     if response.status_code != 200:
