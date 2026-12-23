@@ -1,6 +1,8 @@
+import re
 from datetime import UTC, datetime
 
 import pytest
+import requests
 import responses
 from django.conf import settings
 
@@ -204,3 +206,16 @@ def test_content_type_filter_still_narrows_for_normal_types():
 def test_adult_search_ignores_content_type_filter():
     search_input = bitmagnet.build_search_input(content_type="movie", adult=True)
     assert search_input["facets"]["contentType"]["filter"] == [bitmagnet.ADULT_CONTENT_TYPE]
+
+
+@responses.activate
+def test_slow_search_reports_a_timeout_in_plain_words():
+    responses.post(GRAPHQL_URL, body=requests.ReadTimeout("read timed out"))
+    with pytest.raises(bitmagnet.BitmagnetError, match="took too long"):
+        bitmagnet.search(bitmagnet.build_search_input(query="star trek"))
+
+
+def test_gunicorn_outlasts_the_bitmagnet_timeout():
+    entrypoint = (settings.BASE_DIR / "entrypoint.sh").read_text()
+    gunicorn_timeout = int(re.search(r"--timeout (\d+)", entrypoint).group(1))
+    assert sum(bitmagnet.REQUEST_TIMEOUT) < gunicorn_timeout
