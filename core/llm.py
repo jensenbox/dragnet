@@ -16,8 +16,8 @@ from django.db import models
 
 # (connect, read). The first call after a quiet day also loads the model.
 REQUEST_TIMEOUT = (5, 90)
-MAX_ITEMS = 15
-MAX_SEASON = 60
+MAX_ITEMS = 30
+MAX_SEASONS = 60
 
 
 class Kind(models.TextChoices):
@@ -26,6 +26,9 @@ class Kind(models.TextChoices):
     EBOOK = "ebook", "Ebook"
     AUDIOBOOK = "audiobook", "Audiobook"
     MUSIC = "music", "Music"
+    COMIC = "comic", "Comic"
+    GAME = "game", "Game"
+    SOFTWARE = "software", "Software"
     OTHER = "other", "Other"
 
 
@@ -39,7 +42,7 @@ class PlannedItem:
     title: str
     creator: str
     year: int | None
-    seasons: str  # "all", "last", or numbers such as "2,3,4"; blank unless a show
+    seasons: str  # see normalize_seasons; blank unless a show
 
 
 # Seasons is a short string on purpose. As a list of integers, the model once
@@ -75,8 +78,9 @@ title: the full official title only. Leave out seasons, quality, format and word
 creator: the author or artist of a book, audiobook or music. For films and shows it is null.
 year: the year a film was released or a show first aired. null if you are not sure.
 seasons: for a TV show, "all" when they want the whole show or name no season, "last" for the \
-latest season, otherwise only the numbers they named, such as "1" or "2-4". For anything else \
-it is null. A TV show is always exactly one item, however many seasons they want.
+latest season, "last 2" for the latest two, "3+" for season 3 onwards, otherwise only the numbers \
+they named, such as "1" or "2-4". For anything else it is null. A TV show is \
+always exactly one item, however many seasons they want.
 When they name a film series or trilogy, add every released film in it as its own item."""
 
 RESOLUTIONS = [
@@ -84,6 +88,17 @@ RESOLUTIONS = [
     (re.compile(r"\b1080p?\b", re.I), "V1080p"),
     (re.compile(r"\b720p?\b", re.I), "V720p"),
 ]
+
+
+NUMBER_WORDS = {
+    word: str(number)
+    for number, pair in enumerate(
+        "one/first two/second three/third four/fourth five/fifth six/sixth seven/seventh "
+        "eight/eighth nine/ninth ten/tenth".split(),
+        start=1,
+    )
+    for word in pair.split("/")
+}
 
 
 def requested_resolution(prompt: str) -> str:
@@ -98,15 +113,29 @@ def requested_resolution(prompt: str) -> str:
 
 
 def normalize_seasons(text: str | None) -> str:
-    """ "2-4" becomes "2,3,4"; anything without a usable number becomes "all"."""
-    text = (text or "").lower()
-    if "last" in text or "latest" in text:
-        return "last"
+    """Reduce the model's wording to "all", "last", "last 2", "3+" or "2,3,4".
+
+    Raises ValueError for anything else: guessing "all" could send a whole show
+    to someone who asked for one season.
+    """
+    text = (text or "all").lower().strip()
+    if re.match(r"(all|every|complete|whole|entire)\b", text):
+        return "all"
+    text = re.sub(r"\bfirst (?=\d|two|three|four|five|six|seven|eight|nine|ten)", "1-", text)
+    text = re.sub(r"[a-z]+", lambda match: NUMBER_WORDS.get(match[0], match[0]), text)
+    if latest := re.search(r"\b(?:last|latest|newest)\b\D*(\d+)?", text):
+        return f"last {latest[1]}" if latest[1] and int(latest[1]) > 1 else "last"
+    if onwards := re.search(r"(\d+)\s*(?:\+|onwards?|and (?:up|later))", text):
+        return f"{int(onwards[1])}+"
     seasons: set[int] = set()
     for first, last in re.findall(r"(\d+)(?:\s*(?:-|–|to|through)\s*(\d+))?", text):
-        start, end = int(first), int(last or first)
-        seasons.update(range(start, min(end, MAX_SEASON) + 1))
-    return ",".join(str(season) for season in sorted(seasons) if 0 < season <= MAX_SEASON) or "all"
+        start, end = sorted((int(first), int(last or first)))
+        seasons.update(range(start, min(end, start + MAX_SEASONS - 1) + 1))
+    # Some shows number their seasons by year.
+    usable = sorted(season for season in seasons if 0 < season <= 2100)[:MAX_SEASONS]
+    if not usable:
+        raise ValueError(f"no season in {text!r}")
+    return ",".join(str(season) for season in usable)
 
 
 def plan(prompt: str) -> list[PlannedItem]:
@@ -125,7 +154,7 @@ def plan(prompt: str) -> list[PlannedItem]:
                 "stream": False,
                 "think": False,
                 "format": SCHEMA,
-                "options": {"temperature": 0, "num_predict": 1500},
+                "options": {"temperature": 0, "num_predict": 3000},
                 "messages": [
                     {"role": "system", "content": SYSTEM_PROMPT},
                     {"role": "user", "content": prompt},
@@ -160,12 +189,15 @@ def _clean(raw_items: list[dict]) -> list[PlannedItem]:
         item = PlannedItem(
             kind=kind,
             title=title,
-            creator=(raw["creator"] or "").strip() if kind not in VIDEO_KINDS else "",
+            creator=(raw["creator"] or "").strip() if kind in CREATOR_KINDS else "",
             year=year,
             seasons=normalize_seasons(raw["seasons"]) if kind == Kind.TV_SHOW else "",
         )
-        items.setdefault((kind, title.lower(), year), item)
+        # The seasons too: a show listed once per season must keep them all.
+        items.setdefault((kind, title.lower(), year, item.seasons), item)
     return list(items.values())[:MAX_ITEMS]
 
 
 VIDEO_KINDS = (Kind.MOVIE, Kind.TV_SHOW)
+# The kinds whose torrents carry the creator in their name. A game never names its developer.
+CREATOR_KINDS = (Kind.EBOOK, Kind.AUDIOBOOK, Kind.MUSIC)

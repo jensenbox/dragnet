@@ -103,7 +103,7 @@ class AskItem(models.Model):
     title = models.CharField(max_length=200)
     creator = models.CharField(max_length=100, blank=True, default="")
     year = models.PositiveSmallIntegerField(null=True, blank=True)
-    # "all", "last" or "2,3,4"; blank unless a TV show.
+    # As llm.normalize_seasons leaves it; blank unless a TV show.
     seasons = models.CharField(max_length=255, blank=True, default="")
     status = models.CharField(max_length=16, choices=Status.choices, default=Status.PENDING)
     note = models.TextField(blank=True, default="")
@@ -113,6 +113,8 @@ class AskItem(models.Model):
 
     @property
     def seasons_label(self) -> str:
+        if self.seasons.startswith("last "):
+            return f"latest {self.seasons[5:]} seasons"
         return {"": "", "all": "all seasons", "last": "latest season"}.get(
             self.seasons, "season " + self.seasons.replace(",", ", ")
         )
@@ -125,6 +127,7 @@ class AskPick(models.Model):
     """One torrent chosen for an item, and what happened to it."""
 
     class Status(models.TextChoices):
+        PENDING = "pending", "Waiting"
         SENT = "sent", "Sent"
         DUPLICATE = "duplicate", "Already sent"
         SKIPPED = "skipped", "Skipped"
@@ -134,8 +137,10 @@ class AskPick(models.Model):
     label = models.CharField(max_length=100, blank=True, default="")
     info_hash = models.CharField(max_length=40)
     name = models.CharField(max_length=1024)
+    magnet_uri = models.TextField(default="")
+    content_type = models.CharField(max_length=32, blank=True, default="")
     size = models.BigIntegerField(default=0)
-    status = models.CharField(max_length=16, choices=Status.choices)
+    status = models.CharField(max_length=16, choices=Status.choices, default=Status.PENDING)
     note = models.TextField(blank=True, default="")
 
     class Meta:

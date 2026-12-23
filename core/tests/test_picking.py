@@ -106,3 +106,46 @@ def test_pick_by_name_prefers_the_right_author():
     wrong = make("The Martian Chronicles", seeders=90)
     assert picking.pick_by_name([wrong, right], "The Martian", "Andy Weir")[0].candidate is right
     assert picking.pick_by_name([wrong], "Artemis", "Andy Weir") == []
+    assert picking.pick_by_name([make("Make It Stick - Peter Brown")], "It", "Stephen King") == []
+
+
+def test_same_title_never_swaps_one_part_for_another():
+    first = make(title="Kill Bill: Vol. 1", year=2003)
+    assert picking.same_title([first], "Kill Bill: Vol. 2", 2003) == []
+    part = make(title="Dune: Part Two", year=2024)
+    assert picking.same_title([part], "Dune Part 2", None) == [part]
+
+
+def test_same_title_reads_other_alphabets():
+    brother = make(title="Брат", year=1997)
+    older = make(title="Старший брат", year=2000, seeders=900)
+    assert picking.same_title([older, brother], "Брат", None) == [brother]
+
+
+def test_pick_show_accepts_a_pack_that_also_holds_specials():
+    pack = make("all", size=60, seasons={0: (), 1: (), 2: ()})
+    assert names(picking.pick_show([pack], "all", "V2160p")[0]) == ["all"]
+    single = make("one", size=10, seasons={0: (), 1: ()})
+    assert names(picking.pick_show([single], "all", "")[0]) == ["one"]
+
+
+def test_pick_show_reports_a_gap_between_seasons():
+    candidates = [make("s1", seasons={1: ()}), make("s3", seasons={3: ()})]
+    picks, missing = picking.pick_show(candidates, "all", "")
+    assert (names(picks), missing) == (["s1", "s3"], [2])
+
+
+def test_pick_show_understands_open_ended_seasons():
+    candidates = [make(f"s{n}", seasons={n: ()}) for n in (1, 2, 3, 4)]
+    assert names(picking.pick_show(candidates, "last 2", "")[0]) == ["s3", "s4"]
+    assert names(picking.pick_show(candidates, "3+", "")[0]) == ["s3", "s4"]
+
+
+def test_pick_show_passes_over_a_nearly_dead_pack():
+    dying = make("dying", seeders=1, seasons={1: ()})
+    both = make("both", size=20, seasons={1: (), 2: ()})
+    episodes = [make(f"e{n}", size=1, seasons={1: (n,)}) for n in range(1, 7)]
+    assert names(picking.pick_show([dying, both], "all", "")[0]) == ["both"]
+    assert len(picking.pick_show([dying, *episodes], "1", "")[0]) == 6
+    # A few loose episodes are not the season, so the weak pack still wins.
+    assert names(picking.pick_show([dying, *episodes[2:]], "1", "")[0]) == ["dying"]

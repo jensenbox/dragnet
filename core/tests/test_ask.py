@@ -144,7 +144,61 @@ def test_a_request_stays_under_its_size_limit(user, world, monkeypatch):
     assert statuses(run(user)) == [("s1", AskPick.Status.SENT), ("s2", AskPick.Status.SKIPPED)]
 
 
-def test_a_failed_search_fails_that_item_only(user, world, monkeypatch):
+def test_free_space_is_shared_by_every_title(user, world):
+    world.free = 8 * picking.GB
+    world.plan = [PlannedItem(Kind.MOVIE, title, "", 2021, "") for title in ("Dune", "Luca")]
+    world.rows = [make("dune", title="Dune", year=2021), make("luca", title="Luca", year=2021)]
+    assert statuses(run(user)) == [("dune", AskPick.Status.SENT), ("luca", AskPick.Status.SKIPPED)]
+
+
+def test_a_year_that_is_one_off_finds_the_right_part(user, world, monkeypatch):
+    world.plan = [PlannedItem(Kind.MOVIE, "Deathly Hallows: Part 2", "", 2010, "")]
+    parts = [
+        make("one", title="Deathly Hallows: Part 1", year=2010, seeders=900),
+        make("two", title="Deathly Hallows: Part 2", year=2011),
+    ]
+    monkeypatch.setattr(
+        ask, "_search", lambda item, query, *, year: [p for p in parts if year in ("", str(p.year))]
+    )
+    assert statuses(run(user)) == [("two", AskPick.Status.SENT)]
+
+
+def test_loose_episodes_and_a_full_list_are_mentioned(user, world, monkeypatch):
+    monkeypatch.setattr(llm, "MAX_ITEMS", 1)
+    world.plan = [PlannedItem(Kind.TV_SHOW, "Friends", "", 1994, "1,2")]
+    world.rows = [make("s2e5", size=1, seasons={2: (5,)})]
+    note = run(user).items.get().note
+    assert "at most 1 titles" in note
+    assert "Not found: season 1." in note
+    assert "S02 came as single episodes" in note
+
+
+@responses.activate
+def test_games_are_looked_for_under_software(user):
+    index = responses.post(GRAPHQL_URL, json=search_payload([]))
+    ask._search(AskItem(kind=Kind.GAME, title="Stardew Valley"), "Stardew Valley", year="")
+    facets = json.loads(index.calls[0].request.body)["variables"]["input"]["facets"]
+    assert facets["contentType"] == {"filter": ["software"]}
+
+
+def test_other_things_are_never_a_film(user, world):
+    world.plan = [PlannedItem(Kind.OTHER, "Dune", "", None, "")]
+    assert run(user).items.get().status == AskItem.Status.NOT_FOUND
+
+
+@responses.activate
+def test_a_long_show_is_read_to_its_last_page(user):
+    payloads = [search_payload([]) for _ in range(2)]
+    payloads[0]["data"]["torrentContent"]["search"]["hasNextPage"] = True
+    payloads[1]["data"]["torrentContent"]["search"]["hasNextPage"] = False
+    for payload in payloads:
+        responses.post(GRAPHQL_URL, json=payload)
+    ask._search(AskItem(kind=Kind.TV_SHOW, title="Friends"), "Friends", year="")
+    assert len(responses.calls) == 2
+
+
+@pytest.mark.parametrize("error", [bitmagnet.BitmagnetError("timed out"), ValueError("not JSON")])
+def test_a_failed_search_fails_that_item_only(user, world, monkeypatch, error):
     world.plan = [
         PlannedItem(Kind.MOVIE, "Broken", "", 2020, ""),
         PlannedItem(Kind.MOVIE, "Dune", "", 2021, ""),
@@ -153,7 +207,7 @@ def test_a_failed_search_fails_that_item_only(user, world, monkeypatch):
 
     def flaky(item, query, *, year):
         if item.title == "Broken":
-            raise bitmagnet.BitmagnetError("timed out")
+            raise error
         return search(item, query, year=year)
 
     monkeypatch.setattr(ask, "_search", flaky)
@@ -173,6 +227,17 @@ def test_a_restart_does_not_plan_or_send_twice(user, world):
     assert ask_request.status == AskRequest.Status.DONE
     assert ask_request.items.count() == 1
     assert world.sent == []
+
+
+def test_a_restart_sends_the_picks_already_chosen(user, world):
+    ask_request = AskRequest.objects.create(
+        user=user, prompt="dune", status=AskRequest.Status.RUNNING
+    )
+    item = AskItem.objects.create(request=ask_request, kind=Kind.MOVIE, title="Dune", year=2021)
+    AskPick.objects.create(item=item, info_hash="chosen", name="chosen")
+    ask.run_pending()
+    assert statuses(ask_request) == [("chosen", AskPick.Status.SENT)]
+    assert world.searches == []
 
 
 def test_an_unexpected_error_does_not_block_the_queue(user, world, monkeypatch):

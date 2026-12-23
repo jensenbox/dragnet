@@ -150,10 +150,12 @@ wrong pick is deleted in put.io afterwards.
 - **Rules do the picking.** `core/picking.py` matches titles, checks season
   coverage and ranks copies by resolution, language, seeders and source.
 - **Work runs in a background thread.** `core/ask.py` holds a file lock so only
-  one worker runs, and saves each item as it finishes. The page polls, and
-  restarts the work if a deploy interrupted it.
-- **Limits per request:** 15 titles, 40 torrents, 500 GB and the free space on
+  one worker runs, and saves its picks before sending them. A new
+  web worker carries on with whatever a deploy interrupted.
+- **Limits per request:** 30 titles, 40 torrents, 500 GB and the free space on
   put.io. Each person gets `ASK_REQUESTS_PER_DAY` requests a day.
+- **One quality covers the whole request**, taken from words such as "4K".
+- **Films and shows sent this way are not emailed about**; they go to Plex.
 - **Duplicates are reported, not sent again**, and adult content is never searched.
 
 The page is hidden until `ASK_LLM_URL` is set. `ASK_LLM_CLIENT_ID` and

@@ -75,12 +75,38 @@ def test_plan_reports_a_model_that_cannot_answer(reply):
         ("1", "1"),
         ("2-4", "2,3,4"),
         ("1, 3 to 4", "1,3,4"),
-        ("0", "all"),
-        ("1-999999999", ",".join(str(n) for n in range(1, llm.MAX_SEASON + 1))),
+        ("all 10 seasons", "all"),
+        ("last 2", "last 2"),
+        ("latest season", "last"),
+        ("2+", "2+"),
+        ("3 onwards", "3+"),
+        ("first", "1"),
+        ("first two", "1,2"),
+        ("4-2", "2,3,4"),
+        ("2024", "2024"),
+        ("1-999999999", ",".join(str(n) for n in range(1, llm.MAX_SEASONS + 1))),
     ],
 )
 def test_normalize_seasons(text, expected):
     assert llm.normalize_seasons(text) == expected
+
+
+@responses.activate
+def test_plan_keeps_a_creator_only_where_names_carry_one():
+    mock_model(raw("Stardew Valley", "game", creator="Dev"), raw("It", "ebook", creator="King"))
+    assert [item.creator for item in llm.plan("both")] == ["", "King"]
+
+
+@pytest.mark.parametrize("text", ["0", "the good ones"])
+def test_unreadable_seasons_never_become_the_whole_show(text):
+    with pytest.raises(ValueError):
+        llm.normalize_seasons(text)
+
+
+@responses.activate
+def test_plan_keeps_every_season_of_a_show_listed_twice():
+    mock_model(raw(seasons="1"), raw(seasons="3"))
+    assert [item.seasons for item in llm.plan("friends 1 and 3")] == ["1", "3"]
 
 
 @pytest.mark.parametrize(

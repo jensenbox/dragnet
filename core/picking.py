@@ -17,6 +17,12 @@ SOURCE_RANK = {"BluRay": 3, "WEBDL": 3, "WEBRip": 2, "TV": 1, "DVD": 1}
 # With no quality asked for, 1080p first. 4K is rarely worth its size unasked.
 RESOLUTION_RANK = {"V1080p": 4, "V720p": 3, "V2160p": 2, "V1440p": 2, "V480p": 1}
 IGNORED_WORDS = {"the", "a", "an", "and", "of"}
+# "Part Two", "Part II" and "Part 2" are the same title.
+NUMERALS = {
+    "one": "1", "two": "2", "three": "3", "four": "4", "five": "5",
+    "six": "6", "seven": "7", "eight": "8", "nine": "9", "ten": "10",
+    "ii": "2", "iii": "3", "iv": "4", "v": "5", "vi": "6", "vii": "7", "viii": "8", "ix": "9",
+}  # fmt: skip
 
 
 @dataclass(frozen=True)
@@ -66,14 +72,27 @@ class Candidate:
 class Pick:
     label: str
     candidate: Candidate
+    is_episode: bool = False
 
 
 def words(text: str) -> list[str]:
     """Lowercase words without accents, punctuation or a "(US)" style tag."""
     text = re.sub(r"\((us|uk|\d{4})\)", " ", text, flags=re.I)
-    text = unicodedata.normalize("NFKD", text).encode("ascii", "ignore").decode()
+    text = unicodedata.normalize("NFKD", text)
+    text = "".join(char for char in text if not unicodedata.combining(char))
     text = re.sub(r"['’`]", "", text.lower()).replace("&", " and ")
-    return [word for word in re.findall(r"[a-z0-9]+", text) if word not in IGNORED_WORDS]
+    found = [word for word in re.findall(r"[^\W_]+", text) if word not in IGNORED_WORDS]
+    return [NUMERALS.get(word, word) for word in found]
+
+
+def is_exact(left: str, right: str) -> bool:
+    return bool(words(left)) and words(left) == words(right)
+
+
+def _other_part(left: str, right: str) -> bool:
+    """Whether the titles name different parts, such as Vol. 1 and Vol. 2."""
+    a, b = ({word for word in words(text) if word.isdigit()} for text in (left, right))
+    return bool(a and b) and a != b
 
 
 def _overlap(left: str, right: str) -> float:
@@ -95,9 +114,15 @@ def same_title(candidates: Iterable[Candidate], title: str, year: int | None) ->
     def years_off(group_year: int | None) -> int:
         return abs(group_year - year) if year and group_year else 99
 
-    exact = [key for key in groups if words(key[0]) == words(title)]
+    exact = [key for key in groups if is_exact(key[0], title)]
     near = [key for key in exact if years_off(key[1]) <= 1]
-    alike = [key for key in groups if years_off(key[1]) == 0 and _overlap(key[0], title) >= 0.4]
+    alike = [
+        key
+        for key in groups
+        if years_off(key[1]) == 0
+        and _overlap(key[0], title) >= 0.4
+        and not _other_part(key[0], title)
+    ]
     choices = near or alike or exact
     if not choices:
         return []
@@ -153,7 +178,8 @@ def pick_by_name(candidates: Iterable[Candidate], title: str, creator: str) -> l
     wanted = set(words(title))
     named = [c for c in candidates if c.seeders > 0 and wanted and wanted <= set(words(c.name))]
     by_creator = [c for c in named if set(words(creator)[-1:]) <= set(words(c.name))]
-    best = max(by_creator or named, key=lambda c: c.seeders, default=None)
+    # Nothing by that author means not found: "It" is in thousands of names.
+    best = max(by_creator, key=lambda c: c.seeders, default=None)
     return [Pick("", best)] if best else []
 
 
@@ -162,8 +188,9 @@ def pick_show(
 ) -> tuple[list[Pick], list[int]]:
     """Cover the wanted seasons; returns the picks and the seasons not found.
 
-    `seasons` is "all", "last" or "2,3,4". "All" means every season the index
-    holds. One pack of everything beats season packs, which beat episodes.
+    `seasons` is as llm.normalize_seasons leaves it. "All" runs to the newest
+    season the index holds. One pack of everything beats season packs, which
+    beat episodes, unless the packs are nearly dead.
     """
     candidates = list(candidates)
     packs = [
@@ -179,12 +206,7 @@ def pick_show(
     ]
     # Season 0 is specials.
     available = {season for c in packs + singles for season in c.seasons if season > 0}
-    if seasons == "all":
-        wanted = available
-    elif seasons == "last":
-        wanted = {max(available)} if available else set()
-    else:
-        wanted = {int(season) for season in seasons.split(",")}
+    wanted = _wanted(seasons, available)
 
     if len(wanted) > 1:
         complete = _best((c for c in packs if set(c.seasons) - {0} == wanted), resolution)
@@ -201,19 +223,54 @@ def pick_show(
     for season in sorted(wanted):
         if season in covered:
             continue
-        pack = _best((c for c in packs if set(c.seasons) == {season}), resolution) or _best(
-            (c for c in packs if season in c.seasons and set(c.seasons) <= wanted - covered),
-            resolution,
-        )
+        fits = [
+            c for c in packs if season in c.seasons and set(c.seasons) - {0} <= wanted - covered
+        ]
+        healthy = [c for c in fits if c.seeders >= HEALTHY_SEEDERS]
+        episodes = _pick_episodes(singles, season, resolution)
+        pack = _best_pack(healthy, resolution)
+        if not pack and not _is_healthy_run(episodes, season):
+            pack = _best_pack(fits, resolution)
         if pack:
             covered |= set(pack.seasons)
             picks.append(Pick(_label(pack.seasons), pack))
             continue
-        episodes = _pick_episodes(singles, season, resolution)
         picks += episodes
         if not episodes:
             missing.append(season)
     return picks, missing
+
+
+def _wanted(seasons: str, available: set[int]) -> set[int]:
+    if re.fullmatch(r"[\d,]+", seasons):
+        return {int(season) for season in seasons.split(",")}
+    if not available:
+        return set()
+    newest = max(available)
+    if seasons.startswith("last"):
+        return set(sorted(available)[-int(seasons[5:] or 1) :])
+    if seasons.endswith("+"):
+        first = int(seasons[:-1])
+    else:
+        # Seasons numbered by year do not start at 1.
+        first = 1 if newest < 1900 else min(available)
+    return set(range(first, newest + 1))
+
+
+def _best_pack(packs: list[Candidate], resolution: str) -> Candidate | None:
+    """The best pack of a single season, or failing that of several."""
+    alone = [c for c in packs if len(set(c.seasons) - {0}) == 1]
+    return _best(alone, resolution) or _best(packs, resolution)
+
+
+def _is_healthy_run(episodes: list[Pick], season: int) -> bool:
+    """Whether well-seeded episodes run from the first one without a gap."""
+    numbers = {number for pick in episodes for number in pick.candidate.seasons[season]}
+    return (
+        len(numbers) >= 5
+        and numbers == set(range(1, max(numbers) + 1))
+        and all(pick.candidate.seeders >= HEALTHY_SEEDERS for pick in episodes)
+    )
 
 
 def _pick_episodes(singles: list[Candidate], season: int, resolution: str) -> list[Pick]:
@@ -225,7 +282,7 @@ def _pick_episodes(singles: list[Candidate], season: int, resolution: str) -> li
             continue
         best = _best((c for c in in_season if episode in c.seasons[season]), resolution)
         covered |= set(best.seasons[season])
-        picks.append(Pick(f"S{season:02}E{episode:02}", best))
+        picks.append(Pick(f"S{season:02}E{episode:02}", best, is_episode=True))
     return picks
 
 
