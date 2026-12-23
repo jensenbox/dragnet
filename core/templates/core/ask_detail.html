@@ -1,0 +1,51 @@
+{% extends "core/base.html" %}
+{% load static %}
+
+{% block title %}{{ ask_request.prompt }} — Dragnet{% endblock %}
+
+{% block content %}
+<p class="mb-2"><a href="{% url 'ask' %}">← Ask for something else</a></p>
+<h1 class="h3 text-break mb-4">{{ ask_request.prompt }}</h1>
+
+<div data-ask-progress {% if ask_request.is_unfinished %}data-unfinished{% endif %} aria-live="polite">
+{% if ask_request.is_unfinished %}
+<p>
+  <span class="spinner-border spinner-border-sm text-primary me-2" aria-hidden="true"></span>
+  {% if ask_request.status == "queued" %}Reading your request…{% else %}Searching. Each title can take a minute or two.{% endif %}
+  <span class="d-block small text-secondary">You can close this page; it carries on without you.</span>
+</p>
+{% elif ask_request.error %}
+<div class="alert alert-danger">{{ ask_request.error }}</div>
+{% endif %}
+
+{% for item in ask_request.items.all %}
+<div class="card mb-3">
+  <div class="card-header d-flex justify-content-between align-items-center gap-3">
+    <span class="text-break">
+      <span class="fw-semibold">{{ item.title }}</span>
+      <span class="text-secondary">{% if item.creator %}{{ item.creator }} {% endif %}{% if item.year %}({{ item.year }}){% endif %}{% if item.seasons %} · {{ item.seasons_label }}{% endif %}</span>
+    </span>
+    <span class="badge {% if item.status == 'done' %}text-bg-success{% elif item.status == 'pending' %}text-bg-secondary{% elif item.status == 'failed' %}text-bg-danger{% else %}text-bg-warning{% endif %}">{{ item.get_status_display }}</span>
+  </div>
+  {% if item.picks.all %}
+  <ul class="list-group list-group-flush">
+    {% for pick in item.picks.all %}
+    <li class="list-group-item d-flex justify-content-between align-items-start gap-3">
+      <div class="text-break">
+        {% if pick.label %}<span class="badge text-bg-dark border">{{ pick.label }}</span>{% endif %}
+        {{ pick.name }}
+        <span class="text-secondary text-nowrap">{{ pick.size|filesizeformat }}</span>
+        {% if pick.note %}<div class="small text-secondary">{{ pick.note }}</div>{% endif %}
+      </div>
+      <span class="badge {% if pick.status == 'sent' %}text-bg-success{% elif pick.status == 'failed' %}text-bg-danger{% elif pick.status == 'skipped' %}text-bg-warning{% else %}text-bg-secondary{% endif %}">{{ pick.get_status_display }}</span>
+    </li>
+    {% endfor %}
+  </ul>
+  {% endif %}
+  {% if item.note %}<div class="card-footer small">{{ item.note }}</div>{% endif %}
+</div>
+{% endfor %}
+</div>
+{% endblock %}
+
+{% block scripts %}<script src="{% static 'ask.js' %}"></script>{% endblock %}

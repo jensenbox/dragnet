@@ -14,3 +14,8 @@ from django.core.wsgi import get_wsgi_application
 os.environ.setdefault("DJANGO_SETTINGS_MODULE", "dragnet.settings")
 
 application = get_wsgi_application()
+
+from core import ask  # noqa: E402  (needs the app registry)
+
+# Carry on with any request a restart interrupted.
+ask.start()

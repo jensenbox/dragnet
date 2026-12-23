@@ -57,6 +57,19 @@ DRAGNET_API_USERNAME = env.str("DRAGNET_API_USERNAME", default="claude")
 # from the request host once we're reachable at dragnet.jensenbox.com.
 BITMAGNET_DASHBOARD_URL = env.str("BITMAGNET_DASHBOARD_URL", default="")
 
+# --- Ask page ----------------------------------------------------------------
+# An Ollama server that turns a typed request into titles. The page and its nav
+# link are hidden while the URL is empty. The client id and secret are the
+# Cloudflare Access service token in front of it; leave both empty for a server
+# that needs no login.
+ASK_LLM_URL = env.str("ASK_LLM_URL", default="").rstrip("/")
+ASK_LLM_MODEL = env.str("ASK_LLM_MODEL", default="qwen3:8b")
+ASK_LLM_CLIENT_ID = env.str("ASK_LLM_CLIENT_ID", default="")
+ASK_LLM_CLIENT_SECRET = env.str("ASK_LLM_CLIENT_SECRET", default="")
+ASK_REQUESTS_PER_DAY = env.int("ASK_REQUESTS_PER_DAY", default=20)
+# Shared by the web workers of one container, so any local path will do.
+ASK_LOCK_PATH = env.str("ASK_LOCK_PATH", default="/tmp/dragnet-ask.lock")
+
 # --- "your download is ready" email (Telnyx) --------------------------------
 # Sending is disabled while either of these is empty, which is the right
 # default: notify_ready still resolves finished transfers so the Download
@@ -110,6 +123,7 @@ TEMPLATES = [
                 "django.template.context_processors.request",
                 "django.contrib.auth.context_processors.auth",
                 "django.contrib.messages.context_processors.messages",
+                "core.context_processors.ask_page",
             ],
         },
     },

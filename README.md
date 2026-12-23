@@ -138,6 +138,29 @@ Caveat worth knowing: the split is only as good as bitmagnet's classifier.
 Adult torrents it fails to classify stay in the `null` bucket and remain
 reachable from family search.
 
+## Asking for things in words
+
+The Ask page takes a request such as "all seasons of Friends" or "get me all the
+Avengers movies" and sends what it finds to put.io **without asking first**. A
+wrong pick is deleted in put.io afterwards.
+
+- **The model only reads the request.** `core/llm.py` asks a local Ollama model
+  for titles, years and seasons. It never sees or chooses a torrent, so it
+  cannot invent one.
+- **Rules do the picking.** `core/picking.py` matches titles, checks season
+  coverage and ranks copies by resolution, language, seeders and source.
+- **Work runs in a background thread.** `core/ask.py` holds a file lock so only
+  one worker runs, and saves its picks before sending them. A new
+  web worker carries on with whatever a deploy interrupted.
+- **Limits per request:** 30 titles, 40 torrents, 500 GB and the free space on
+  put.io. Each person gets `ASK_REQUESTS_PER_DAY` requests a day.
+- **One quality covers the whole request**, taken from words such as "4K".
+- **Films and shows sent this way are not emailed about**; they go to Plex.
+- **Duplicates are reported, not sent again**, and adult content is never searched.
+
+The page is hidden until `ASK_LLM_URL` is set. `ASK_LLM_CLIENT_ID` and
+`ASK_LLM_CLIENT_SECRET` are a Cloudflare Access service token for that address.
+
 ## Getting a finished download to whoever asked for it
 
 Unclassified content (ebooks, audiobooks, comics, music, software, games) lands

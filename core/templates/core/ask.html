@@ -1,0 +1,32 @@
+{% extends "core/base.html" %}
+
+{% block title %}Ask — Dragnet{% endblock %}
+
+{% block content %}
+<h1 class="h3">What would you like to download?</h1>
+<p class="text-secondary">Dragnet picks the best copies it can find and sends them straight to put.io.</p>
+
+<form method="post" class="row g-2 mb-5">
+  {% csrf_token %}
+  <div class="col-12 col-lg-10">
+    <input type="text" name="prompt" value="{{ prompt }}" class="form-control form-control-lg"
+           maxlength="{{ prompt_length }}" required autofocus autocomplete="off"
+           aria-label="What would you like to download?" placeholder="All seasons of Friends in 1080p">
+  </div>
+  <div class="col-12 col-lg-2 d-grid">
+    <button type="submit" class="btn btn-lg btn-primary">Get it</button>
+  </div>
+</form>
+
+{% if ask_requests %}
+<h2 class="h5">Your recent requests</h2>
+<div class="list-group mb-5">
+  {% for ask_request in ask_requests %}
+  <a href="{% url 'ask_detail' ask_request.pk %}" class="list-group-item list-group-item-action d-flex justify-content-between align-items-center gap-3">
+    <span class="text-break">{{ ask_request.prompt }}</span>
+    <span class="small text-secondary text-nowrap">{{ ask_request.get_status_display }} · {{ ask_request.created_at|date:"M j, H:i" }}</span>
+  </a>
+  {% endfor %}
+</div>
+{% endif %}
+{% endblock %}

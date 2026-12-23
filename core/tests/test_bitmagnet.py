@@ -78,7 +78,7 @@ def test_build_search_input_filters_and_paging():
     assert search_input["facets"]["contentType"]["filter"] == ["tv_show"]
     assert search_input["facets"]["videoResolution"]["filter"] == ["V2160p"]
     assert search_input["facets"]["videoSource"]["filter"] == ["WEBDL"]
-    assert search_input["facets"]["releaseYear"]["filter"] == [2016]
+    assert search_input["facets"]["releaseYear"]["filter"] == ["2016"]
     assert search_input["offset"] == 2 * bitmagnet.PAGE_SIZE
 
 

@@ -77,6 +77,12 @@ already sent it — report this, only re-send with `"force": true` if the user a
 without permission, `502` put.io failure, `400` bad payload. API sends show up in
 History as user `claude` — except adult ones, which are not recorded at all.
 
+### The Ask page is a separate path
+
+Family members can type the same kind of request at `/ask/`. That page uses a
+small local model to read the request and `core/picking.py` to choose; see the
+README. You do not need it: keep using the steps above.
+
 ### Adult content
 
 `contentType: xxx` is a separate section in the web UI and a separate put.io

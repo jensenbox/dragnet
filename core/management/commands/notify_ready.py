@@ -18,7 +18,7 @@ from django.core.management.base import BaseCommand
 from django.utils import timezone
 
 from core import mail, putio
-from core.models import DownloadRequest
+from core.models import AskPick, DownloadRequest
 
 # put.io drops old transfers and files, so rows past this age will never
 # resolve and there is no point asking about them every hour, forever.
@@ -137,6 +137,11 @@ class Command(BaseCommand):
 
     def _notify(self, row, *, dry_run: bool) -> bool:
         if row.notified_at or not row.user.email or not mail.is_configured():
+            return False
+        if row.content_type in ("movie", "tv_show") and (
+            AskPick.objects.filter(info_hash=row.info_hash, item__request__user=row.user).exists()
+        ):
+            # One Ask request can send dozens of episodes, and they go to Plex.
             return False
         url = f"{settings.DRAGNET_PUBLIC_URL.rstrip('/')}/files/{row.pk}/"
         if dry_run:

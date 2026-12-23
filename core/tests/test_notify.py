@@ -14,7 +14,7 @@ from django.core.management import call_command
 from django.urls import reverse
 
 from core import mail, putio
-from core.models import DownloadRequest
+from core.models import AskItem, AskPick, AskRequest, DownloadRequest
 from core.tests.test_views import MAGNET
 
 pytestmark = pytest.mark.django_db
@@ -320,3 +320,18 @@ def test_catch_up_settles_the_backlog_without_sending(row, settings):
     responses.post(mail.SEND_URL, json={"data": {"id": "x"}}, status=202)
     call_command("notify_ready")
     assert not [c for c in responses.calls if c.request.url == mail.SEND_URL]
+
+
+@responses.activate
+def test_an_episode_sent_by_ask_is_resolved_but_not_emailed(row, settings):
+    settings.PUTIO_OAUTH_TOKEN = "t"
+    _configure_email(settings)
+    DownloadRequest.objects.update(content_type="tv_show")
+    ask_request = AskRequest.objects.create(user=row.user, prompt="friends")
+    item = AskItem.objects.create(request=ask_request, kind="tv_show", title="Friends")
+    AskPick.objects.create(item=item, info_hash=row.info_hash, name="S01E01")
+    _mock_finished_transfer()
+    call_command("notify_ready")
+    row.refresh_from_db()
+    assert row.putio_file_id
+    assert row.notified_at is None

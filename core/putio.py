@@ -8,6 +8,7 @@ from django.conf import settings
 API_BASE = "https://api.put.io/v2"
 TRANSFERS_ADD_URL = f"{API_BASE}/transfers/add"
 FILES_LIST_URL = f"{API_BASE}/files/list"
+ACCOUNT_INFO_URL = f"{API_BASE}/account/info"
 CREATE_FOLDER_URL = f"{API_BASE}/files/create-folder"
 
 
@@ -131,3 +132,8 @@ def pick_downloadable_file(file_id: int) -> dict[str, Any] | None:
 def download_url(file_id: int) -> str:
     """A short-lived signed URL for the file. put.io 400s if the id is a folder."""
     return _request("GET", FILE_DOWNLOAD_URL.format(id=file_id))["url"]
+
+
+def free_bytes() -> int:
+    """Free space left in the put.io account."""
+    return _request("GET", ACCOUNT_INFO_URL)["info"]["disk"]["avail"]
