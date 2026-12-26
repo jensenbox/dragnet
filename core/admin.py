@@ -5,7 +5,7 @@ from .models import AskItem, AskPick, AskRequest, DownloadRequest
 
 @admin.register(DownloadRequest)
 class DownloadRequestAdmin(admin.ModelAdmin):
-    list_display = ("title", "user", "status", "size", "putio_transfer_id", "created_at")
+    list_display = ("title", "user", "status", "size", "ready_at", "notified_at", "created_at")
     list_filter = ("status", "user")
     search_fields = ("title", "info_hash")
     readonly_fields = ("created_at",)

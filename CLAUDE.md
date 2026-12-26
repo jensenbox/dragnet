@@ -101,18 +101,19 @@ folder (`adult/`, outside the rclone-watched `plex/`). Two consequences for you:
 
 ### Getting the file to a person
 
-Finished transfers are resolved hourly by `manage.py notify_ready`, which puts a
-Download button in History and emails the requester a link. It mails a **link,
-never an attachment**: Telnyx caps a request at 1,048,576 bytes (documented as
-25 MB — the docs are wrong), leaving ~786 KB after base64, which is smaller than
-every ebook in the library. Verified on both a shared domain and our own
-`mail.closient.com`.
+`core/arrivals.py` owns everything after a transfer finishes. The Plex server
+asks `POST /api/plex-sync/` every few seconds, moves what is offered, and reports
+what landed. A film or show counts as ready when it is on the Plex disk; anything
+else when it can be downloaded from History. The person who asked is then
+emailed, at most once every 30 minutes, always with a **link, never an
+attachment**. See "Getting a finished download to whoever asked for it" in the
+README.
 
 ### 4. Report
 
 Tell the user what was sent, to which folder, and anything skipped (duplicates,
-gaps in coverage, suspicious torrents). Downloads flow: put.io → hourly rclone →
-`/mnt/data/putio` → Plex.
+gaps in coverage, suspicious torrents). Films and shows are
+moved from put.io to `/mnt/data/putio` on the Plex server as they finish.
 
 ## Development
 

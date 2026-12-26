@@ -1,0 +1,11 @@
+{% if on_plex %}
+<p>Ready to watch on Plex:</p>
+<ul>{% for row in on_plex %}<li><strong>{{ row.title }}</strong></li>{% endfor %}</ul>
+{% endif %}
+{% if downloads %}
+<p>Ready to download:</p>
+<ul>{% for row in downloads %}<li><a href="{{ base_url }}{% url 'file_download' row.pk %}">{{ row.title }}</a></li>{% endfor %}</ul>
+<p>You'll be asked to sign in the same way you do for Dragnet.</p>
+{% if has_ebook %}<p>Once you have a book, Amazon's Send to Kindle app puts it on your Kindle.</p>{% endif %}
+{% endif %}
+<p>You asked Dragnet for this. If something is wrong with it, just reply.</p>

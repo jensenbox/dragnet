@@ -3,7 +3,28 @@
 {% block title %}History — Dragnet{% endblock %}
 
 {% block content %}
-<h1 class="h3 mb-4">Download history</h1>
+<div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-4">
+  <h1 class="h3 mb-0">Download history</h1>
+  {% if plex_sync %}
+  <form method="post" action="{% url 'sync_now' %}" class="d-flex flex-wrap align-items-center gap-3">
+    {% csrf_token %}
+    <span class="small {% if plex_sync.is_silent or plex_sync.error and not plex_sync.is_moving %}text-danger{% else %}text-secondary{% endif %}">
+      {% if plex_sync.is_silent %}
+      The Plex server has not checked in{% if plex_sync.seen_at %} since {{ plex_sync.seen_at|date:"M j, H:i" }}{% else %} yet{% endif %}.
+      {% elif plex_sync.is_moving %}
+      Moving to Plex since {{ plex_sync.started_at|date:"H:i" }}.
+      {% elif plex_sync.requested_at %}
+      Waiting for the Plex server to start.
+      {% elif plex_sync.error %}
+      The last move, at {{ plex_sync.finished_at|date:"M j, H:i" }}, failed: {{ plex_sync.error }}
+      {% elif plex_sync.finished_at %}
+      Last moved to Plex {{ plex_sync.finished_at|date:"M j, H:i" }}.
+      {% endif %}
+    </span>
+    <button type="submit" class="btn btn-outline-primary text-nowrap">Sync to Plex now</button>
+  </form>
+  {% endif %}
+</div>
 
 <form method="get" class="row g-2 mb-4">
   <div class="col-6 col-lg-3">
@@ -59,14 +80,20 @@
         <td class="cell-meta" data-label="By" title="{{ dr.user.username }}">{{ dr.sender_label }}</td>
         <td class="cell-meta text-nowrap" data-label="When">{{ dr.created_at|date:"Y-m-d H:i" }}</td>
         <td class="cell-meta" data-label="Status">
-          {% if dr.status == "sent" %}
-          <span class="badge text-bg-success">Sent</span>
+          {% if dr.ready_at and dr.goes_to_plex %}
+          <span class="badge text-bg-success">On Plex</span>
+          {% elif dr.finished_at and dr.goes_to_plex %}
+          <span class="badge text-bg-info">Downloaded</span>
+          {% elif dr.putio_file_id %}
+          <span class="badge text-bg-success">Ready</span>
+          {% elif dr.status == "sent" %}
+          <span class="badge text-bg-secondary">Sent</span>
           {% else %}
           <span class="badge text-bg-danger" title="{{ dr.error }}">Failed</span>
           {% endif %}
         </td>
         <td class="cell-action text-lg-end">
-          {% if dr.putio_file_id %}
+          {% if dr.putio_file_id and not dr.goes_to_plex %}
           <a class="btn btn-sm btn-primary text-nowrap" href="{% url 'file_download' dr.pk %}">Download</a>
           {% endif %}
         </td>

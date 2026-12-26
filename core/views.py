@@ -10,7 +10,7 @@ from django.utils.http import url_has_allowed_host_and_scheme
 from django.views.decorators.http import require_POST
 
 from . import ask, bitmagnet, putio, services
-from .models import AskRequest, DownloadRequest
+from .models import AskRequest, DownloadRequest, PlexSync
 
 ADULT_PERMISSION = "core.view_adult_content"
 ASK_PROMPT_LENGTH = AskRequest._meta.get_field("prompt").max_length
@@ -285,5 +285,16 @@ def history(request):
             "content_type": content_type,
             "senders": senders,
             "sender": sender,
+            "plex_sync": PlexSync.current() if settings.PLEX_SYNC_TOKEN else None,
         },
     )
+
+
+@require_POST
+@login_required
+def sync_now(request):
+    """Have the Plex server move everything put.io has finished, now."""
+    PlexSync.current()
+    PlexSync.objects.update(requested_at=timezone.now())
+    messages.success(request, "The Plex server has been asked to sync. It starts within seconds.")
+    return redirect("history")
