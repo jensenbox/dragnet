@@ -13,13 +13,13 @@ from django.http import JsonResponse
 from django.views.decorators.csrf import csrf_exempt
 from django.views.decorators.http import require_POST
 
-from . import putio, services
+from . import arrivals, putio, services
 
 
-def _authenticate(request) -> JsonResponse | None:
-    configured = settings.DRAGNET_API_TOKEN
+def _authenticate(request, setting: str = "DRAGNET_API_TOKEN") -> JsonResponse | None:
+    configured = getattr(settings, setting)
     if not configured:
-        return JsonResponse({"error": "DRAGNET_API_TOKEN is not configured"}, status=503)
+        return JsonResponse({"error": f"{setting} is not configured"}, status=503)
     provided = request.headers.get("Authorization", "").removeprefix("Bearer ").strip()
     if not provided or not secrets.compare_digest(provided, configured):
         return JsonResponse({"error": "invalid or missing bearer token"}, status=401)
@@ -101,3 +101,35 @@ def download(request):
         },
         status=201,
     )
+
+
+@csrf_exempt
+@require_POST
+def plex_sync(request):
+    """The Plex server asking whether there is anything to move."""
+    auth_error = _authenticate(request, "PLEX_SYNC_TOKEN")
+    if auth_error:
+        return auth_error
+    try:
+        moving = bool(json.loads(request.body).get("moving"))
+    except (ValueError, AttributeError):
+        return JsonResponse({"error": "a JSON object is required"}, status=400)
+    return JsonResponse(arrivals.check_in(moving=moving))
+
+
+@csrf_exempt
+@require_POST
+def plex_sync_report(request):
+    """The Plex server saying how the move went."""
+    auth_error = _authenticate(request, "PLEX_SYNC_TOKEN")
+    if auth_error:
+        return auth_error
+    try:
+        body = json.loads(request.body)
+        error = str(body["error"])
+        transfer_ids = [int(pk) for pk in body["transfers"]]
+        landed_ids = [int(pk) for pk in body["landed"]]
+    except (ValueError, TypeError, KeyError):
+        return JsonResponse({"error": "error, transfers and landed are required"}, status=400)
+    arrivals.report(error=error, transfer_ids=transfer_ids, landed_ids=landed_ids)
+    return JsonResponse({"status": "ok"})

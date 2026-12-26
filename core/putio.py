@@ -15,6 +15,10 @@ CREATE_FOLDER_URL = f"{API_BASE}/files/create-folder"
 class PutioError(Exception):
     """put.io rejected the request or was unreachable."""
 
+    def __init__(self, message: str, *, status_code: int | None = None):
+        super().__init__(message)
+        self.status_code = status_code
+
 
 def _request(method: str, url: str, **params: Any) -> dict[str, Any]:
     token = settings.PUTIO_OAUTH_TOKEN
@@ -31,7 +35,10 @@ def _request(method: str, url: str, **params: Any) -> dict[str, Any]:
     except requests.RequestException as exc:
         raise PutioError(f"put.io is unreachable: {exc}") from exc
     if response.status_code != 200:
-        raise PutioError(f"put.io returned HTTP {response.status_code}: {response.text[:500]}")
+        raise PutioError(
+            f"put.io returned HTTP {response.status_code}: {response.text[:500]}",
+            status_code=response.status_code,
+        )
     payload = response.json()
     if payload.get("status") != "OK":
         raise PutioError(f"put.io returned non-OK payload: {payload}")
@@ -65,7 +72,7 @@ def add_transfer(magnet_uri: str, save_parent_id: int | None = None) -> dict[str
     return payload["transfer"]
 
 
-TRANSFER_URL = f"{API_BASE}/transfers/{{id}}"
+TRANSFERS_LIST_URL = f"{API_BASE}/transfers/list"
 FILE_URL = f"{API_BASE}/files/{{id}}"
 FILE_DOWNLOAD_URL = f"{API_BASE}/files/{{id}}/url"
 
@@ -78,9 +85,14 @@ FINISHED_STATUSES = {"COMPLETED", "SEEDING"}
 READABLE_EXTENSIONS = (".epub", ".azw3", ".mobi", ".pdf", ".cbz", ".cbr")
 
 
-def get_transfer(transfer_id: int) -> dict[str, Any]:
-    """Return the transfer object, which carries its status and saved file id."""
-    return _request("GET", TRANSFER_URL.format(id=transfer_id))["transfer"]
+def list_finished_transfers() -> dict[int, dict[str, Any]]:
+    """Every finished transfer put.io still lists, by id, whoever or whatever added it."""
+    listing = _request("GET", TRANSFERS_LIST_URL, params={"per_page": 1000})
+    return {
+        transfer["id"]: transfer
+        for transfer in listing["transfers"]
+        if transfer.get("status") in FINISHED_STATUSES and transfer.get("file_id")
+    }
 
 
 def get_file(file_id: int) -> dict[str, Any]:

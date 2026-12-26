@@ -70,13 +70,21 @@ ASK_REQUESTS_PER_DAY = env.int("ASK_REQUESTS_PER_DAY", default=20)
 # Shared by the web workers of one container, so any local path will do.
 ASK_LOCK_PATH = env.str("ASK_LOCK_PATH", default="/tmp/dragnet-ask.lock")
 
-# --- "your download is ready" email (Telnyx) --------------------------------
-# Sending is disabled while either of these is empty, which is the right
-# default: notify_ready still resolves finished transfers so the Download
-# buttons appear, it just doesn't mail anyone.
-TELNYX_API_KEY = env.str("TELNYX_API_KEY", default="")
-TELNYX_EMAIL_FROM = env.str("TELNYX_EMAIL_FROM", default="")
-TELNYX_EMAIL_FROM_NAME = env.str("TELNYX_EMAIL_FROM_NAME", default="Dragnet")
+# --- Moving finished films and shows to the Plex server ----------------------
+# Bearer token the Plex server signs in with to ask whether there is anything to
+# move. Empty turns that API off and hides the sync button.
+PLEX_SYNC_TOKEN = env.str("PLEX_SYNC_TOKEN", default="")
+
+# --- "your download is ready" email (Cloudflare Email Sending) ---------------
+# Nobody is mailed while any of these is empty; everything else still works.
+EMAIL_ACCOUNT_ID = env.str("EMAIL_ACCOUNT_ID", default="")
+EMAIL_API_TOKEN = env.str("EMAIL_API_TOKEN", default="")
+EMAIL_FROM = env.str("EMAIL_FROM", default="")
+EMAIL_FROM_NAME = env.str("EMAIL_FROM_NAME", default="Dragnet")
+# Whoever answers replies. Required, because nobody reads EMAIL_FROM.
+EMAIL_REPLY_TO = env.str("EMAIL_REPLY_TO", default="")
+# Shared by the web workers and the hourly command, which run in one container.
+EMAIL_LOCK_PATH = env.str("EMAIL_LOCK_PATH", default="/tmp/dragnet-mail.lock")
 # Absolute base for links in those emails. The notifier runs on a cron with no
 # request to derive a host from, so it has to be configured.
 DRAGNET_PUBLIC_URL = env.str("DRAGNET_PUBLIC_URL", default="https://dragnet.jensenbox.com")

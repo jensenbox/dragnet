@@ -26,13 +26,16 @@ services:
       ASK_LLM_CLIENT_ID: ${ASK_LLM_CLIENT_ID:-}
       ASK_LLM_CLIENT_SECRET: ${ASK_LLM_CLIENT_SECRET:-}
       ASK_REQUESTS_PER_DAY: ${ASK_REQUESTS_PER_DAY:-20}
-      # Telnyx email for the "your download is ready" notification. Every var
-      # the app reads has to be listed here as well as in settings.py — compose
-      # enumerates them rather than passing .env through, so a new setting that
-      # is only added to settings.py silently stays at its default.
-      TELNYX_API_KEY: ${TELNYX_API_KEY:-}
-      TELNYX_EMAIL_FROM: ${TELNYX_EMAIL_FROM:-}
-      TELNYX_EMAIL_FROM_NAME: ${TELNYX_EMAIL_FROM_NAME:-Dragnet}
+      # Token the Plex server asks for work with, and the "it is ready" email.
+      # Every var the app reads has to be listed here as well as in settings.py:
+      # compose enumerates them rather than passing .env through, so a new
+      # setting that is only added to settings.py silently stays at its default.
+      PLEX_SYNC_TOKEN: ${PLEX_SYNC_TOKEN:-}
+      EMAIL_ACCOUNT_ID: ${EMAIL_ACCOUNT_ID:-}
+      EMAIL_API_TOKEN: ${EMAIL_API_TOKEN:-}
+      EMAIL_FROM: ${EMAIL_FROM:-}
+      EMAIL_FROM_NAME: ${EMAIL_FROM_NAME:-Dragnet}
+      EMAIL_REPLY_TO: ${EMAIL_REPLY_TO:-}
       DRAGNET_PUBLIC_URL: ${DRAGNET_PUBLIC_URL:-https://dragnet.jensenbox.com}
       SQLITE_PATH: /data/db.sqlite3
       DJANGO_SUPERUSER_USERNAME: ${DJANGO_SUPERUSER_USERNAME:-}

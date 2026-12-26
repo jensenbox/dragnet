@@ -1,7 +1,7 @@
 # 🕸️ Dragnet
 
 Family torrent search over a self-hosted DHT index, with one-click **Send to put.io**.
-Downloads land in put.io, where an existing rclone cron pulls them into Plex.
+Downloads land in put.io; films and shows are moved to Plex as soon as they finish.
 
 ## How it works
 
@@ -155,7 +155,6 @@ wrong pick is deleted in put.io afterwards.
 - **Limits per request:** 30 titles, 40 torrents, 500 GB and the free space on
   put.io. Each person gets `ASK_REQUESTS_PER_DAY` requests a day.
 - **One quality covers the whole request**, taken from words such as "4K".
-- **Films and shows sent this way are not emailed about**; they go to Plex.
 - **Duplicates are reported, not sent again**, and adult content is never searched.
 
 The page is hidden until `ASK_LLM_URL` is set. `ASK_LLM_CLIENT_ID` and
@@ -163,52 +162,42 @@ The page is hidden until `ASK_LLM_URL` is set. `ASK_LLM_CLIENT_ID` and
 
 ## Getting a finished download to whoever asked for it
 
-Unclassified content (ebooks, audiobooks, comics, music, software, games) lands
-in `unclassified/<person>/` on put.io. `manage.py notify_ready`, run hourly by
-cron on the deploy host, does two things for each finished transfer:
+`core/arrivals.py` does this, driven by a small service on the Plex server:
 
-1. Resolves the transfer to a single downloadable file, which makes a
-   **Download** button appear next to that row in History. put.io wraps even
-   single-file torrents in a folder, so this walks down and prefers a readable
-   format (`.epub`, `.azw3`, `.mobi`, `.pdf`, `.cbz`, `.cbr`) over the cover art
-   and readme beside it, falling back to the largest file for a video.
-2. Emails the requester once — a link, not the file — if they have an address
-   and Telnyx is configured. `notified_at` guards against a second send.
+1. Every few seconds the service asks `POST /api/plex-sync/` whether there is
+   anything to move. Dragnet looks at put.io's transfer list at most once a
+   minute and offers every finished transfer in a `plex/` folder, whether it was
+   sent from here or added by a feed.
+2. The service runs `rclone move` and reports to `/api/plex-sync/report/` what is
+   now on its disk. A transfer is offered again until a move succeeds.
+3. **Sync to Plex now** on the History page asks for a move straight away. The
+   line beside it says when the last one ran, whether it failed, and whether the
+   Plex server has stopped asking.
 
-The link points at `/files/<id>/` on dragnet, not at put.io, so it sits behind
-the same Cloudflare Access login as everything else and no publicly fetchable
-URL is created. dragnet redirects to a short-lived signed put.io URL. From
-there, Amazon's Send to Kindle app is the last step, done by hand.
+Both endpoints need `PLEX_SYNC_TOKEN` as a bearer token.
 
-**Why a link and not an attachment.** Telnyx's Email API rejects any request
-over 1,048,576 bytes with `Kafka payload exceeds size limit`, which leaves about
-786 KB of payload after base64 — smaller than every ebook in the library. Their
-own rate-limits page documents 25 MB. Measured 2026-09-05 on both a shared
-domain and our verified `mail.closient.com`: 1,014,175 bytes sent, 1,066,948
-bytes rejected. Re-test before ever attaching a file.
+A film or show is **ready** once it is on the Plex disk. Anything else (books,
+music, software) stays in `unclassified/<person>/` on put.io and is ready once
+there is a file to download. put.io wraps even single-file torrents in a folder,
+so Dragnet walks down and prefers a readable format (`.epub`, `.azw3`, `.mobi`,
+`.pdf`, `.cbz`, `.cbr`), falling back to the largest file.
 
-Two put.io failure modes are handled rather than crashed on, both seen live:
-a transfer purged from put.io's history (`GET /transfers/{id}` 404s) and a file
-deleted since (`GET /files/{id}` 404s). Either just leaves the row without a
-Download button.
+Whoever asked is then emailed. The first email goes at once; after that a person
+gets at most one every 30 minutes, covering everything that has arrived since, so
+a whole series is a few emails. One that fails is tried again an hour later, for
+three days. It leaves through Cloudflare Email Sending; see the `EMAIL_*`
+settings in `.env.example`.
 
-Adult sends never appear here — they write no `DownloadRequest` at all.
+The email links to `/files/<id>/` here, not to put.io, so a download sits behind
+the same Cloudflare Access login as everything else. Dragnet redirects to a
+short-lived signed put.io URL. For a book, Amazon's Send to Kindle app is the
+last step, done by hand.
 
-```bash
-docker compose exec web python manage.py notify_ready --dry-run   # report only
-docker compose exec web python manage.py notify_ready --catch-up  # settle backlog
-docker compose exec web python manage.py notify_ready
-```
+Adult sends never appear in any of this: they write no `DownloadRequest`, and
+their transfers are skipped by folder.
 
-Run `--catch-up` **once** before enabling the cron. It resolves everything
-already finished and marks it notified without sending, so turning the cron on
-doesn't mail the whole family about downloads they collected days ago. Resolving
-without stamping `notified_at` would not be enough — the next run would mail
-them anyway.
-
-The cron holds a `flock`, because an hourly job plus a slow put.io morning is
-otherwise two runs racing on the same rows, both seeing `notified_at` unset and
-both sending.
+`deploy/notify-ready.sh` runs `manage.py notify_ready` hourly from cron, which
+covers books while the Plex server is down.
 
 ## Development
 

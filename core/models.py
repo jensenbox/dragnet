@@ -1,5 +1,8 @@
+from datetime import timedelta
+
 from django.conf import settings
 from django.db import models
+from django.utils import timezone
 
 
 class DownloadRequest(models.Model):
@@ -31,9 +34,13 @@ class DownloadRequest(models.Model):
     # even single-file torrents in a folder, so this is not the transfer's own
     # file id. Stays null forever if put.io has since dropped the file.
     putio_file_id = models.BigIntegerField(null=True, blank=True)
-    # Set once the "your download is ready" email has gone out, so a re-run of
-    # notify_ready cannot mail the same person twice.
+    # put.io has finished with it, so it is not looked at again.
+    finished_at = models.DateTimeField(null=True, blank=True)
+    # The person can have it: it is on the Plex server, or can be downloaded.
+    ready_at = models.DateTimeField(null=True, blank=True)
+    # Set once the email saying so has gone out, so nobody is mailed twice.
     notified_at = models.DateTimeField(null=True, blank=True)
+    mail_failed_at = models.DateTimeField(null=True, blank=True)
     status = models.CharField(max_length=16, choices=Status.choices, default=Status.SENT)
     error = models.TextField(blank=True, default="")
     created_at = models.DateTimeField(auto_now_add=True)
@@ -53,8 +60,42 @@ class DownloadRequest(models.Model):
         and is still what the sender filter matches on."""
         return (self.user.email or self.user.username).split("@")[0]
 
+    @property
+    def goes_to_plex(self) -> bool:
+        return self.destination.startswith(f"{settings.PUTIO_BASE_FOLDER}/")
+
     def __str__(self):
         return f"{self.title} ({self.get_status_display()})"
+
+
+class PlexSync(models.Model):
+    """The state of the move from put.io to the Plex server. One row."""
+
+    # Someone pressed "Sync to Plex now" and the Plex server has not seen it yet.
+    requested_at = models.DateTimeField(null=True, blank=True)
+    # When the Plex server last asked, and when put.io was last asked for it.
+    seen_at = models.DateTimeField(null=True, blank=True)
+    checked_at = models.DateTimeField(null=True, blank=True)
+    # The Plex server says so itself, once a minute while it moves.
+    moving_since = models.DateTimeField(null=True, blank=True)
+    finished_at = models.DateTimeField(null=True, blank=True)
+    error = models.TextField(blank=True, default="")
+    # Finished put.io transfers a successful move has already covered.
+    moved_transfer_ids = models.JSONField(default=list, blank=True)
+
+    SILENT_AFTER = timedelta(minutes=5)
+
+    @classmethod
+    def current(cls) -> "PlexSync":
+        return cls.objects.get_or_create(pk=1)[0]
+
+    @property
+    def is_silent(self) -> bool:
+        """The Plex server has stopped asking."""
+        return not self.seen_at or timezone.now() - self.seen_at > self.SILENT_AFTER
+
+    def __str__(self):
+        return "Plex sync"
 
 
 class AskRequest(models.Model):

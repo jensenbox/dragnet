@@ -1,0 +1,15 @@
+{% autoescape off %}{% if on_plex %}Ready to watch on Plex:
+{% for row in on_plex %}
+  {{ row.title }}{% endfor %}
+
+{% endif %}{% if downloads %}Ready to download:
+{% for row in downloads %}
+  {{ row.title }}
+  {{ base_url }}{% url 'file_download' row.pk %}
+{% endfor %}
+You'll be asked to sign in the same way you do for Dragnet.
+{% if has_ebook %}
+Once you have a book, Amazon's Send to Kindle app puts it on your Kindle.
+{% endif %}
+{% endif %}You asked Dragnet for this. If something is wrong with it, just reply.
+{% endautoescape %}
