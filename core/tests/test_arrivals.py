@@ -82,6 +82,7 @@ def transfer(transfer_id=1, parent=MOVIES, status="COMPLETED", file_id=FOLDER_ID
         "file_id": file_id,
         "save_parent_id": parent,
         "name": name,
+        "size": 5,
     }
 
 
@@ -139,7 +140,7 @@ def test_a_finished_transfer_is_offered_until_a_move_succeeds(net):
     mock_putio(net, transfer(7))
     offer = arrivals.check_in()
     assert offer["run"] is True
-    assert offer["transfers"] == [{"id": 7, "path": "curated_movies/Name On Disk"}]
+    assert offer["transfers"] == [{"id": 7, "path": "curated_movies/Name On Disk", "size": 5}]
 
     arrivals.report(error="rclone exited 1", transfer_ids=[7], landed_ids=[])
     later()
@@ -175,7 +176,9 @@ def test_a_transfer_already_moved_keeps_its_name(net):
     """The move takes the folder with it, so put.io answers 404 for it."""
     mock_putio(net, transfer(6))
     net.replace("GET", putio.FILE_URL.format(id=FOLDER_ID), json={}, status=404)
-    assert arrivals.check_in()["transfers"] == [{"id": 6, "path": "curated_movies/Big Film"}]
+    assert arrivals.check_in()["transfers"] == [
+        {"id": 6, "path": "curated_movies/Big Film", "size": 5}
+    ]
 
 
 def test_moved_transfers_are_forgotten_once_putio_drops_them(net):
