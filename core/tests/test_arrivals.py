@@ -11,7 +11,7 @@ import responses
 from django.apps import apps
 from django.contrib.auth.models import User
 from django.core.cache import cache
-from django.core.management import call_command
+from django.core.management import CommandError, call_command
 from django.urls import reverse
 from django.utils import timezone
 
@@ -201,8 +201,56 @@ def test_the_button_starts_one_move_at_once(net, client, kane):
     client.force_login(kane)
     client.post(reverse("sync_now"))
     assert arrivals.check_in()["run"] is True
-    assert PlexSync.current().is_moving
+    # The answer may never have arrived, so it stands until a move is reported.
+    assert arrivals.check_in()["run"] is True
+    assert arrivals.check_in(moving=True)["run"] is False
+    arrivals.report(error="", transfer_ids=[], landed_ids=[])
     assert arrivals.check_in()["run"] is False
+
+
+def test_a_press_during_a_move_gets_a_move_of_its_own(net, client, kane):
+    mock_putio(net)
+    arrivals.check_in(moving=True)
+    client.force_login(kane)
+    client.post(reverse("sync_now"))
+    arrivals.report(error="", transfer_ids=[], landed_ids=[])
+    assert arrivals.check_in()["run"] is True
+
+
+def test_books_do_not_wait_for_a_long_move(net, kane):
+    row = book_for(kane, 7)
+    mock_putio(net, transfer(7, parent=555), transfer(8))
+    mock_mail(net)
+    assert arrivals.check_in(moving=True) == {"run": False, "transfers": [], "mail_failing": 0}
+    row.refresh_from_db()
+    assert row.notified_at
+
+
+def test_what_landed_counts_even_when_the_move_failed(net, kane):
+    row = request_for(kane, 7)
+    mock_putio(net, transfer(7), transfer(8))
+    mock_mail(net)
+    arrivals.report(error="rclone move exited 1", transfer_ids=[7, 8], landed_ids=[7])
+    row.refresh_from_db()
+    assert row.notified_at
+    assert [t["id"] for t in arrivals.check_in()["transfers"]] == [8]
+
+
+def test_a_name_putio_did_not_give_is_not_guessed(net):
+    mock_putio(net, transfer(7))
+    net.replace("GET", putio.FILE_URL.format(id=FOLDER_ID), json={}, status=502)
+    assert arrivals.check_in()["run"] is False
+
+
+def test_a_long_backlog_is_offered_in_parts(net):
+    mock_putio(net, *[transfer(pk) for pk in range(1, 121)])
+    sizes = []
+    for _ in range(4):
+        ids = [t["id"] for t in arrivals.check_in()["transfers"]]
+        sizes.append(len(ids))
+        arrivals.report(error="", transfer_ids=ids, landed_ids=[])
+        later()
+    assert sizes == [50, 50, 20, 0]
 
 
 def test_the_button_works_while_putio_is_failing(net, client, kane):
@@ -289,6 +337,49 @@ def test_a_putio_hiccup_is_tried_again(net, kane):
     assert row.finished_at is None
 
 
+def test_a_book_whose_files_are_not_listed_yet_is_looked_for_again(net, kane):
+    row = book_for(kane, 7)
+    mock_putio(net, transfer(7, parent=555, file_id=902))
+    net.get(
+        putio.FILE_URL.format(id=902), json={"status": "OK", "file": folder(902, "Name On Disk")}
+    )
+    list_children(net, 902, [])
+    call_command("notify_ready")
+    row.refresh_from_db()
+    assert row.finished_at is None
+
+    DownloadRequest.objects.update(created_at=timezone.now() - timedelta(days=4))
+    call_command("notify_ready")
+    row.refresh_from_db()
+    assert row.finished_at and row.ready_at is None
+
+
+def test_a_report_that_comes_in_meanwhile_is_kept(net, kane, monkeypatch):
+    # Newest first: the book is looked at while the film's row is already loaded.
+    film = request_for(kane, 8)
+    book = book_for(kane, 7)
+
+    def slow_look(_file_id):
+        arrivals.report(error="", transfer_ids=[8], landed_ids=[8])
+        return {"id": FILE_ID}
+
+    monkeypatch.setattr(putio, "pick_downloadable_file", slow_look)
+    mock_mail(net)
+    arrivals.settle_downloads({7: transfer(7), 8: transfer(8)})
+    film.refresh_from_db()
+    book.refresh_from_db()
+    assert film.ready_at and book.ready_at
+
+
+def test_due_emails_go_out_while_putio_is_down(net, kane):
+    ready(kane, 1)
+    net.get(putio.TRANSFERS_LIST_URL, status=503)
+    mock_mail(net)
+    with pytest.raises(CommandError):
+        call_command("notify_ready")
+    assert len(sent_mail(net)) == 1
+
+
 # --- the email ---------------------------------------------------------------
 
 
@@ -350,6 +441,13 @@ def test_an_address_cloudflare_refuses_is_a_failure(net, kane):
     )
     arrivals.send_due_mail()
     assert arrivals.failing_mail_count() == 1
+
+
+def test_an_address_is_the_same_in_any_case(net):
+    ready(User.objects.create_user("kane", email="Kane@Example.com"), 1)
+    mock_mail(net)
+    arrivals.send_due_mail()
+    assert arrivals.failing_mail_count() == 0
 
 
 def test_one_persons_failure_does_not_hold_up_another(net, kane):
@@ -417,7 +515,7 @@ def history(client, user):
 def test_history_says_where_things_are(client, kane):
     now = timezone.now()
     ready(kane, 1, putio_file_id=5)
-    PlexSync.objects.create(pk=1, seen_at=now, started_at=now, finished_at=now)
+    PlexSync.objects.create(pk=1, seen_at=now, finished_at=now)
     page = history(client, kane)
     assert "On Plex" in page
     assert "Last moved to Plex" in page
@@ -425,9 +523,9 @@ def test_history_says_where_things_are(client, kane):
 
     PlexSync.objects.update(error="rclone exited 1")
     assert "failed: rclone exited 1" in history(client, kane)
-    PlexSync.objects.update(finished_at=now - timedelta(minutes=1))
+    PlexSync.objects.update(moving_since=now)
     assert "Moving to Plex since" in history(client, kane)
-    PlexSync.objects.update(finished_at=now, seen_at=now - timedelta(minutes=6))
+    PlexSync.objects.update(seen_at=now - timedelta(minutes=6))
     assert "has not checked in since" in history(client, kane)
 
 

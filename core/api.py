@@ -107,7 +107,14 @@ def download(request):
 @require_POST
 def plex_sync(request):
     """The Plex server asking whether there is anything to move."""
-    return _authenticate(request, "PLEX_SYNC_TOKEN") or JsonResponse(arrivals.check_in())
+    auth_error = _authenticate(request, "PLEX_SYNC_TOKEN")
+    if auth_error:
+        return auth_error
+    try:
+        moving = bool(json.loads(request.body).get("moving"))
+    except (ValueError, AttributeError):
+        return JsonResponse({"error": "a JSON object is required"}, status=400)
+    return JsonResponse(arrivals.check_in(moving=moving))
 
 
 @csrf_exempt

@@ -55,6 +55,7 @@ def send(*, to: str, subject: str, text_body: str, html_body: str) -> None:
         raise EmailError(f"HTTP {response.status_code}: {str(payload.get('errors'))[:300]}")
     # A 200 can still mean the address was refused, so look for it by name.
     result = payload.get("result") or {}
-    if to not in [*(result.get("delivered") or []), *(result.get("queued") or [])]:
+    taken = [*(result.get("delivered") or []), *(result.get("queued") or [])]
+    if to.casefold() not in [address.casefold() for address in taken]:
         raise EmailError(f"Cloudflare did not take the address: {str(result)[:300]}")
     logger.info("mailed %s: %s", to, subject)

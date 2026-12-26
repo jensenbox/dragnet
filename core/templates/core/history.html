@@ -8,11 +8,11 @@
   {% if plex_sync %}
   <form method="post" action="{% url 'sync_now' %}" class="d-flex flex-wrap align-items-center gap-3">
     {% csrf_token %}
-    <span class="small {% if plex_sync.is_silent or plex_sync.error and not plex_sync.is_moving %}text-danger{% else %}text-secondary{% endif %}">
+    <span class="small {% if plex_sync.is_silent or plex_sync.error and not plex_sync.moving_since %}text-danger{% else %}text-secondary{% endif %}">
       {% if plex_sync.is_silent %}
       The Plex server has not checked in{% if plex_sync.seen_at %} since {{ plex_sync.seen_at|date:"M j, H:i" }}{% else %} yet{% endif %}.
-      {% elif plex_sync.is_moving %}
-      Moving to Plex since {{ plex_sync.started_at|date:"H:i" }}.
+      {% elif plex_sync.moving_since %}
+      Moving to Plex since {{ plex_sync.moving_since|date:"H:i" }}.
       {% elif plex_sync.requested_at %}
       Waiting for the Plex server to start.
       {% elif plex_sync.error %}

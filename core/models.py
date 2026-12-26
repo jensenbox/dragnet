@@ -76,30 +76,22 @@ class PlexSync(models.Model):
     # When the Plex server last asked, and when put.io was last asked for it.
     seen_at = models.DateTimeField(null=True, blank=True)
     checked_at = models.DateTimeField(null=True, blank=True)
-    started_at = models.DateTimeField(null=True, blank=True)
+    # The Plex server says so itself, once a minute while it moves.
+    moving_since = models.DateTimeField(null=True, blank=True)
     finished_at = models.DateTimeField(null=True, blank=True)
     error = models.TextField(blank=True, default="")
     # Finished put.io transfers a successful move has already covered.
     moved_transfer_ids = models.JSONField(default=list, blank=True)
 
     SILENT_AFTER = timedelta(minutes=5)
-    LONGEST_MOVE = timedelta(hours=6)
 
     @classmethod
     def current(cls) -> "PlexSync":
         return cls.objects.get_or_create(pk=1)[0]
 
     @property
-    def is_moving(self) -> bool:
-        if not self.started_at or timezone.now() - self.started_at > self.LONGEST_MOVE:
-            return False
-        return not self.finished_at or self.finished_at < self.started_at
-
-    @property
     def is_silent(self) -> bool:
-        """The Plex server has stopped asking. It does not ask while it moves."""
-        if self.is_moving:
-            return False
+        """The Plex server has stopped asking."""
         return not self.seen_at or timezone.now() - self.seen_at > self.SILENT_AFTER
 
     def __str__(self):

@@ -31,6 +31,9 @@ logger = logging.getLogger(__name__)
 # asked for its transfers no more often than this.
 CHECK_EVERY = timedelta(seconds=55)
 FOLDER_CACHE_SECONDS = 3600
+# Each one offered costs a question to put.io, and the Plex server waits for the
+# answer. The rest follow with the next move.
+OFFER_AT_MOST = 50
 
 # A person gets the first email at once, and then whatever else has arrived in
 # one email per interval: a request for a whole series is dozens of downloads.
@@ -38,57 +41,66 @@ MAIL_EVERY = timedelta(minutes=30)
 MAIL_RETRY_AFTER = timedelta(hours=1)
 # Later than this, news of a download is no news.
 MAIL_WITHIN = timedelta(days=3)
+# put.io can call a transfer finished before its files are listed.
+LOOK_FOR_FILES = timedelta(days=3)
 
 
-def check_in() -> dict[str, Any]:
+def check_in(*, moving: bool = False) -> dict[str, Any]:
     """Answer the Plex server: whether to move now, and what has finished.
 
-    Saying yes counts as the move having started.
+    It also asks once a minute while a move runs, so that books and emails do
+    not wait for a long one. It is not given anything to move then.
     """
     now = timezone.now()
     sync = PlexSync.current()
-    was_requested = sync.requested_at is not None
-    PlexSync.objects.filter(pk=sync.pk).update(seen_at=now)
+    PlexSync.objects.filter(pk=sync.pk).update(
+        seen_at=now, moving_since=(sync.moving_since or now) if moving else None
+    )
 
     pending: list[dict[str, Any]] = []
+    was_requested = not moving and sync.requested_at is not None
     if was_requested or not sync.checked_at or now - sync.checked_at > CHECK_EVERY:
         PlexSync.objects.filter(pk=sync.pk).update(checked_at=now)
         try:
             finished = putio.list_finished_transfers()
             settle_downloads(finished)
-            pending = _pending_moves(sync, finished)
+            if not moving:
+                pending = _pending_moves(sync, finished)
         except putio.PutioError as exc:
             # A move that was asked for does not need the list.
             logger.warning("could not ask put.io what has finished: %s", exc)
         send_due_mail()
 
-    run = was_requested or bool(pending)
-    if run:
-        PlexSync.objects.filter(pk=sync.pk).update(started_at=now)
-        if was_requested:
-            # Only the request answered here; a newer one still gets its own move.
-            PlexSync.objects.filter(pk=sync.pk, requested_at=sync.requested_at).update(
-                requested_at=None
-            )
-    return {"run": run, "transfers": pending, "mail_failing": failing_mail_count()}
+    return {
+        "run": was_requested or bool(pending),
+        "transfers": pending,
+        "mail_failing": failing_mail_count(),
+    }
 
 
 def report(*, error: str, transfer_ids: list[int], landed_ids: list[int]) -> None:
-    """Record how a move went. `landed_ids` are the transfers now on the Plex disk."""
+    """Record how a move went. `landed_ids` are the transfers now on the Plex disk.
+
+    One file that cannot be moved makes the whole move an error, so what landed
+    counts either way. The rest of a failed move is offered again.
+    """
     now = timezone.now()
     sync = PlexSync.current()
+    # A press after the move began still gets a move of its own.
+    PlexSync.objects.filter(pk=sync.pk, requested_at__lte=sync.moving_since or now).update(
+        requested_at=None
+    )
+    covered = landed_ids if error else [*transfer_ids, *landed_ids]
+    sync.moving_since = None
     sync.finished_at = now
     sync.error = error[:500]
-    fields = ["finished_at", "error"]
-    if not error:
-        sync.moved_transfer_ids = sorted({*sync.moved_transfer_ids, *transfer_ids})
-        fields.append("moved_transfer_ids")
-        DownloadRequest.objects.filter(
-            putio_transfer_id__in=landed_ids,
-            status=DownloadRequest.Status.SENT,
-            ready_at=None,
-        ).update(ready_at=now, finished_at=now)
-    sync.save(update_fields=fields)
+    sync.moved_transfer_ids = sorted({*sync.moved_transfer_ids, *covered})
+    sync.save(update_fields=["moving_since", "finished_at", "error", "moved_transfer_ids"])
+    DownloadRequest.objects.filter(
+        putio_transfer_id__in=landed_ids,
+        status=DownloadRequest.Status.SENT,
+        ready_at=None,
+    ).update(ready_at=now, finished_at=now)
     send_due_mail()
 
 
@@ -98,11 +110,21 @@ def _pending_moves(sync: PlexSync, finished: dict[int, dict[str, Any]]) -> list[
     if still_listed != sync.moved_transfer_ids:
         PlexSync.objects.filter(pk=sync.pk).update(moved_transfer_ids=still_listed)
     folders = _plex_folders()
-    return [
-        {"id": pk, "path": f"{folders[transfer['save_parent_id']]}/{_entry_name(transfer)}"}
+    waiting = [
+        (pk, transfer)
         for pk, transfer in finished.items()
         if transfer.get("save_parent_id") in folders and pk not in still_listed
     ]
+    pending = []
+    for pk, transfer in waiting[:OFFER_AT_MOST]:
+        try:
+            name = _entry_name(transfer)
+        except putio.PutioError as exc:
+            # Under a wrong name it would be moved and then not found.
+            logger.warning("could not ask put.io the name of transfer %s: %s", pk, exc)
+            continue
+        pending.append({"id": pk, "path": f"{folders[transfer['save_parent_id']]}/{name}"})
+    return pending
 
 
 def _plex_folders() -> dict[int, str]:
@@ -132,7 +154,9 @@ def _entry_name(transfer: dict[str, Any]) -> str:
     """What the finished transfer is called on disk."""
     try:
         return putio.get_file(transfer["file_id"])["name"]
-    except putio.PutioError:
+    except putio.PutioError as exc:
+        if exc.status_code != 404:
+            raise
         # An earlier move already took it. The transfer has the same name.
         return transfer["name"]
 
@@ -148,6 +172,7 @@ def settle_downloads(finished: dict[int, dict[str, Any]]) -> None:
         status=DownloadRequest.Status.SENT, finished_at=None, putio_transfer_id__in=list(finished)
     )
     for row in rows:
+        found: dict[str, Any] = {}
         if not row.goes_to_plex:
             try:
                 chosen = putio.pick_downloadable_file(finished[row.putio_transfer_id]["file_id"])
@@ -155,12 +180,14 @@ def settle_downloads(finished: dict[int, dict[str, Any]]) -> None:
                 if exc.status_code != 404:
                     logger.warning("could not look for the file of request %s: %s", row.pk, exc)
                     continue
-                chosen = None  # deleted from put.io
-            if chosen:
-                row.putio_file_id = chosen["id"]
-                row.ready_at = now
-        row.finished_at = now
-        row.save(update_fields=["finished_at", "putio_file_id", "ready_at"])
+                # Deleted from put.io: nothing will come.
+            else:
+                if chosen:
+                    found = {"putio_file_id": chosen["id"], "ready_at": now}
+                elif now - row.created_at < LOOK_FOR_FILES:
+                    continue
+        # Asking put.io takes a while, and a report may have come in meanwhile.
+        DownloadRequest.objects.filter(pk=row.pk, finished_at=None).update(finished_at=now, **found)
 
 
 def _due_mail():
