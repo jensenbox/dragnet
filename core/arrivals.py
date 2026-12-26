@@ -123,7 +123,13 @@ def _pending_moves(sync: PlexSync, finished: dict[int, dict[str, Any]]) -> list[
             # Under a wrong name it would be moved and then not found.
             logger.warning("could not ask put.io the name of transfer %s: %s", pk, exc)
             continue
-        pending.append({"id": pk, "path": f"{folders[transfer['save_parent_id']]}/{name}"})
+        pending.append(
+            {
+                "id": pk,
+                "path": f"{folders[transfer['save_parent_id']]}/{name}",
+                "size": transfer.get("size") or 0,
+            }
+        )
     return pending
 
 
