@@ -82,6 +82,8 @@
         <td class="cell-meta" data-label="Status">
           {% if dr.ready_at and dr.goes_to_plex %}
           <span class="badge text-bg-success">On Plex</span>
+          {% elif dr.refused_at %}
+          <span class="badge text-bg-danger" title="The download held no film or show, so it is not on Plex. Try another copy.">Not a real video</span>
           {% elif dr.finished_at and dr.goes_to_plex %}
           <span class="badge text-bg-info">Downloaded</span>
           {% elif dr.putio_file_id %}

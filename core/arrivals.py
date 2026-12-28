@@ -82,7 +82,8 @@ def report(*, error: str, transfer_ids: list[int], landed_ids: list[int]) -> Non
     """Record how a move went. `landed_ids` are the transfers now on the Plex disk.
 
     One file that cannot be moved makes the whole move an error, so what landed
-    counts either way. The rest of a failed move is offered again.
+    counts either way. The rest of a failed move is offered again. The rest of a
+    move that went well is refused: there was no film or show in it.
     """
     now = timezone.now()
     sync = PlexSync.current()
@@ -96,11 +97,14 @@ def report(*, error: str, transfer_ids: list[int], landed_ids: list[int]) -> Non
     sync.error = error[:500]
     sync.moved_transfer_ids = sorted({*sync.moved_transfer_ids, *covered})
     sync.save(update_fields=["moving_since", "finished_at", "error", "moved_transfer_ids"])
-    DownloadRequest.objects.filter(
-        putio_transfer_id__in=landed_ids,
-        status=DownloadRequest.Status.SENT,
-        ready_at=None,
-    ).update(ready_at=now, finished_at=now)
+    waiting = DownloadRequest.objects.filter(status=DownloadRequest.Status.SENT, ready_at=None)
+    waiting.filter(putio_transfer_id__in=landed_ids).update(
+        ready_at=now, finished_at=now, refused_at=None
+    )
+    if not error:
+        # The move took everything it is allowed to take, and it was not a video.
+        refused = set(transfer_ids) - set(landed_ids)
+        waiting.filter(putio_transfer_id__in=refused).update(refused_at=now)
     send_due_mail()
 
 

@@ -98,13 +98,15 @@ def list_children(net, parent_id, files):
     )
 
 
-def mock_putio(net, *transfers):
+BOOK = {"id": FILE_ID, "file_type": "FILE", "name": "a.epub", "size": 5}
+PROGRAM = {"id": FILE_ID, "file_type": "FILE", "name": "film.exe", "size": 9}
+
+
+def mock_putio(net, *transfers, holds=BOOK):
     net.upsert("GET", putio.TRANSFERS_LIST_URL, json={"status": "OK", "transfers": list(transfers)})
     list_children(net, 0, [folder(PLEX, "plex"), folder(ADULT, "adult")])
     list_children(net, PLEX, [folder(MOVIES, "curated_movies"), folder(SHOWRSS, "showrss")])
-    list_children(
-        net, FOLDER_ID, [{"id": FILE_ID, "file_type": "FILE", "name": "a.epub", "size": 5}]
-    )
+    list_children(net, FOLDER_ID, [holds])
     net.get(
         putio.FILE_URL.format(id=FOLDER_ID),
         json={"status": "OK", "file": folder(FOLDER_ID, "Name On Disk")},
@@ -530,6 +532,128 @@ def test_history_says_where_things_are(client, kane):
     assert "Moving to Plex since" in history(client, kane)
     PlexSync.objects.update(seen_at=now - timedelta(minutes=6))
     assert "has not checked in since" in history(client, kane)
+
+
+def badge(client, user):
+    page = history(client, user)
+    labels = ["On Plex", "Not a real video", "Downloaded", "Sent", "Failed"]
+    return [label for label in labels if f">{label}</span>" in page]
+
+
+def test_a_normal_film_goes_from_sent_to_downloaded_to_on_plex(client, net, kane):
+    request_for(kane, 7)
+    assert badge(client, kane) == ["Sent"]
+    mock_putio(net, transfer(7))
+    arrivals.check_in()
+    assert badge(client, kane) == ["Downloaded"]
+    arrivals.report(error="", transfer_ids=[7], landed_ids=[7])
+    assert badge(client, kane) == ["On Plex"]
+
+
+def test_a_download_with_no_film_in_it_says_so(client, net, kane):
+    row = request_for(kane, 7)
+    mock_putio(net, transfer(7))
+    mock_mail(net)
+    arrivals.check_in()
+    arrivals.report(error="", transfer_ids=[7], landed_ids=[])
+    assert badge(client, kane) == ["Not a real video"]
+    row.refresh_from_db()
+    assert row.ready_at is None
+    assert sent_mail(net) == []
+
+    # Someone put the real thing there after all.
+    arrivals.report(error="", transfer_ids=[], landed_ids=[7])
+    assert badge(client, kane) == ["On Plex"]
+    row.refresh_from_db()
+    assert row.refused_at is None
+
+
+def test_a_failed_move_refuses_nothing(client, net, kane):
+    request_for(kane, 7)
+    mock_putio(net, transfer(7))
+    arrivals.check_in()
+    arrivals.report(error="rclone move exited 1", transfer_ids=[7], landed_ids=[])
+    assert badge(client, kane) == ["Downloaded"]
+
+
+def test_a_film_already_on_plex_is_not_refused_later(client, kane):
+    ready(kane, 7)
+    arrivals.report(error="", transfer_ids=[7], landed_ids=[])
+    assert badge(client, kane) == ["On Plex"]
+
+
+def test_the_migration_corrects_only_the_one_mistake(client, kane):
+    migration = import_module("core.migrations.0008_downloadrequest_refused_at")
+    mistake = ready(kane, migration.MISTAKEN_FOR_A_FILM)
+    film = ready(kane, 8)
+    migration.correct_the_mistake(apps, None)
+    mistake.refresh_from_db()
+    film.refresh_from_db()
+    assert mistake.refused_at
+    assert not mistake.ready_at
+    assert film.ready_at
+    assert not film.refused_at
+
+
+# --- looking at a suspicious download -----------------------------------------
+
+
+def check_download(capsys, transfer_id, *flags):
+    call_command("check_download", str(transfer_id), *flags)
+    return json.loads(capsys.readouterr().out)
+
+
+def fake_on_putio(net):
+    mock_putio(net, transfer(7), holds=PROGRAM)
+    list_children(net, MOVIES, [folder(FOLDER_ID, "Big Film"), folder(950, "Other")])
+    net.post(putio.FILES_DELETE_URL, json={"status": "OK"})
+
+
+def deletions(net):
+    return [c.request.body for c in net.calls if c.request.url == putio.FILES_DELETE_URL]
+
+
+def test_a_look_shows_names_and_sizes_and_changes_nothing(net, kane, capsys):
+    request_for(kane, 7, finished_at=timezone.now())
+    fake_on_putio(net)
+    seen = check_download(capsys, 7)
+    assert seen["files"] == [{"name": "film.exe", "size": 9}]
+    assert [entry["name"] for entry in seen["left_in_folder"]] == ["Big Film", "Other"]
+    assert (seen["refused"], seen["changed"]) == (False, False)
+    assert deletions(net) == []
+
+
+def test_a_fake_is_refused_and_then_deleted(net, client, kane, capsys):
+    request_for(kane, 7, finished_at=timezone.now())
+    fake_on_putio(net)
+    with pytest.raises(CommandError, match="only a refused"):
+        check_download(capsys, 7, "--delete")
+    assert deletions(net) == []
+
+    assert check_download(capsys, 7, "--refuse")["changed"] is True
+    assert check_download(capsys, 7, "--refuse")["changed"] is False
+    assert badge(client, kane) == ["Not a real video"]
+    assert check_download(capsys, 7, "--delete")["changed"] is True
+    assert deletions(net) == [f"file_ids={FOLDER_ID}"]
+
+
+def test_a_download_gone_from_putio_can_still_be_refused(net, kane, capsys):
+    request_for(kane, 7, finished_at=timezone.now())
+    mock_putio(net)
+    list_children(net, MOVIES, [])
+    seen = check_download(capsys, 7, "--refuse")
+    assert (seen["on_putio"], seen["refused"]) == (False, True)
+    assert check_download(capsys, 7, "--delete")["changed"] is False
+
+
+def test_a_film_on_plex_and_an_unfinished_one_are_not_refused(net, kane, capsys):
+    ready(kane, 7)
+    request_for(kane, 8)
+    book_for(kane, 9)
+    fake_on_putio(net)
+    for transfer_id, reason in ((7, "on Plex"), (8, "not finished"), (9, "not a Plex-bound")):
+        with pytest.raises(CommandError, match=reason):
+            check_download(capsys, transfer_id, "--refuse")
 
 
 def test_history_has_no_button_when_no_plex_server_is_set_up(client, kane, settings):

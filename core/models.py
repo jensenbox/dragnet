@@ -38,6 +38,9 @@ class DownloadRequest(models.Model):
     finished_at = models.DateTimeField(null=True, blank=True)
     # The person can have it: it is on the Plex server, or can be downloaded.
     ready_at = models.DateTimeField(null=True, blank=True)
+    # A move that went well left no film or show on the Plex server: what came
+    # was a program, or a clip far smaller than the download. Cleared if one lands.
+    refused_at = models.DateTimeField(null=True, blank=True)
     # Set once the email saying so has gone out, so nobody is mailed twice.
     notified_at = models.DateTimeField(null=True, blank=True)
     mail_failed_at = models.DateTimeField(null=True, blank=True)
