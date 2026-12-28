@@ -75,6 +75,7 @@ def add_transfer(magnet_uri: str, save_parent_id: int | None = None) -> dict[str
 TRANSFERS_LIST_URL = f"{API_BASE}/transfers/list"
 FILE_URL = f"{API_BASE}/files/{{id}}"
 FILE_DOWNLOAD_URL = f"{API_BASE}/files/{{id}}/url"
+FILES_DELETE_URL = f"{API_BASE}/files/delete"
 
 # put.io transfer statuses that mean the bytes have landed. SEEDING counts:
 # the download is complete and the client is now uploading back to the swarm.
@@ -102,6 +103,11 @@ def get_file(file_id: int) -> dict[str, Any]:
 def list_folder(parent_id: int) -> list[dict[str, Any]]:
     listing = _request("GET", FILES_LIST_URL, params={"parent_id": parent_id, "per_page": 1000})
     return listing["files"]
+
+
+def delete_file(file_id: int) -> None:
+    """Delete a file, or a folder with everything in it."""
+    _request("POST", FILES_DELETE_URL, data={"file_ids": file_id})
 
 
 def pick_downloadable_file(file_id: int) -> dict[str, Any] | None:

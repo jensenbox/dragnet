@@ -176,7 +176,14 @@ The page is hidden until `ASK_LLM_URL` is set. `ASK_LLM_CLIENT_ID` and
 
 Both endpoints need `PLEX_SYNC_TOKEN` as a bearer token.
 
-A film or show is **ready** once it is on the Plex disk. Anything else (books,
+A film or show is **ready** once it is on the Plex disk. A fake holds a program,
+which the move leaves on put.io, or a clip far smaller than the download. When a
+move went well and no real video landed, History says **Not a real video**.
+`manage.py check_download <transfer id>` shows what such a download holds by name
+and size, without opening anything; `--refuse` gives it that label by hand and
+`--delete` removes a refused one from put.io.
+
+Anything else (books,
 music, software) stays in `unclassified/<person>/` on put.io and is ready once
 there is a file to download. put.io wraps even single-file torrents in a folder,
 so Dragnet walks down and prefers a readable format (`.epub`, `.azw3`, `.mobi`,
